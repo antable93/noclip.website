@@ -8,8 +8,8 @@ import { EMeshFrag, EMesh, EScene, EDomain, MaterialFlags } from "./plb.js";
 import { DeviceProgram } from "../Program.js";
 import { convertToTriangleIndexBuffer, filterDegenerateTriangleIndexBuffer } from "../gfx/helpers/TopologyHelpers.js";
 import { fillMatrix4x3, fillMatrix4x4, fillVec4, fillVec4v } from "../gfx/helpers/UniformBufferHelpers.js";
-import { mat4, ReadonlyMat4 } from "gl-matrix";
-import { Camera, computeViewSpaceDepthFromWorldSpaceAABB } from "../Camera.js";
+import { mat4, ReadonlyMat4, ReadonlyVec3 } from "gl-matrix";
+import { Camera, CameraCollision, computeViewSpaceDepthFromWorldSpaceAABB, StaticCameraCollision } from "../Camera.js";
 import ArrayBufferSlice from "../ArrayBufferSlice.js";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper.js";
 import { nArray, assertExists } from "../util.js";
@@ -182,6 +182,7 @@ class MeshFragData {
     public vertexBufferDescriptors: (GfxVertexBufferDescriptor | null)[];
     public indexBufferDescriptor: GfxIndexBufferDescriptor;
     public indexCount: number;
+    public triangleIndices: Uint16Array;
 
     constructor(cache: GfxRenderCache, public meshFrag: EMeshFrag) {
         const device = cache.device;
@@ -203,6 +204,7 @@ class MeshFragData {
         const numIndexes = meshFrag.streamIdx.byteLength / 2;
         const triIdxData = convertToTriangleIndexBuffer(meshFrag.topology, meshFrag.streamIdx.createTypedArray(Uint16Array, 0, numIndexes));
         const idxData = filterDegenerateTriangleIndexBuffer(triIdxData);
+        this.triangleIndices = idxData;
         this.idxBuffer = createBufferFromData(device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, idxData.buffer);
         this.indexCount = idxData.length;
 
@@ -474,10 +476,45 @@ const bindingLayouts: GfxBindingLayoutDescriptor[] = [
 export class SceneRenderer {
     private domainData: DomainData;
     private domainInstance: DomainInstance;
+    private collision = new StaticCameraCollision();
+    public hasCollision = false;
 
-    constructor(cache: GfxRenderCache, textureHolder: PsychonautsTextureHolder, public scene: EScene) {
+    constructor(cache: GfxRenderCache, textureHolder: PsychonautsTextureHolder, public scene: EScene, collisionEnabled: boolean = true) {
         this.domainData = new DomainData(cache, this.scene.domain);
         this.domainInstance = new DomainInstance(cache, scene, textureHolder, this.domainData);
+        if (collisionEnabled)
+            this.addMeshCollision(this.domainData);
+    }
+
+    private addMeshCollision(domain: DomainData): void {
+        for (let i = 0; i < domain.meshData.length; i++)
+            this.addMeshDataCollision(domain.meshData[i]);
+        for (let i = 0; i < domain.subdomainData.length; i++)
+            this.addMeshCollision(domain.subdomainData[i]);
+    }
+
+    private addMeshDataCollision(mesh: MeshData): void {
+        for (let i = 0; i < mesh.meshFragData.length; i++) {
+            const frag = mesh.meshFragData[i];
+            if (!!(frag.meshFrag.materialFlags & (MaterialFlags.Alpha | MaterialFlags.AdditiveBlended)))
+                continue;
+
+            const view = frag.meshFrag.streamPosNrm.createDataView();
+            const positions = new Float32Array(frag.meshFrag.iVertCount * 3);
+            for (let j = 0; j < frag.meshFrag.iVertCount; j++) {
+                positions[j * 3 + 0] = view.getFloat32(j * 16 + 0, true);
+                positions[j * 3 + 1] = view.getFloat32(j * 16 + 4, true);
+                positions[j * 3 + 2] = view.getFloat32(j * 16 + 8, true);
+            }
+            this.collision.addMesh(positions, frag.meshFrag.iVertCount, frag.triangleIndices);
+            this.hasCollision = true;
+        }
+        for (let i = 0; i < mesh.submeshData.length; i++)
+            this.addMeshDataCollision(mesh.submeshData[i]);
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        return this.collision.lineCheck(p0, p1);
     }
 
     public prepareToRender(device: GfxDevice, renderInstManager: GfxRenderInstManager, viewerInput: Viewer.ViewerRenderInput): void {
@@ -498,7 +535,7 @@ export class SceneRenderer {
     }
 }
 
-export class PsychonautsRenderer {
+export class PsychonautsRenderer implements Viewer.SceneGfx, CameraCollision {
     public clearRenderPassDescriptor = standardFullClearRenderPassDescriptor;
 
     public textureHolder = new PsychonautsTextureHolder();
@@ -508,6 +545,22 @@ export class PsychonautsRenderer {
     private renderInstListMain = new GfxRenderInstList();
 
     public cache: GfxRenderCache;
+
+    public getCameraCollision(): CameraCollision | null {
+        for (let i = 0; i < this.sceneRenderers.length; i++) {
+            if (this.sceneRenderers[i].hasCollision)
+                return this;
+        }
+        return null;
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        for (let i = 0; i < this.sceneRenderers.length; i++) {
+            if (this.sceneRenderers[i].lineCheck(p0, p1))
+                return true;
+        }
+        return false;
+    }
 
     constructor(device: GfxDevice) {
         this.renderHelper = new GfxRenderHelper(device);

@@ -11,6 +11,7 @@ import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper";
 import { GfxRenderInstList } from "../gfx/render/GfxRenderInstManager";
 import { noclipSpaceFromRatchetSpace } from "./utils";
 import { fillMatrix4x4 } from "../gfx/helpers/UniformBufferHelpers";
+import { StaticCameraCollision } from "../Camera";
 
 const collisionTypeMap = Object.fromEntries([
     [0b0000, vec3.fromValues(0.3, 0.3, 0.9)], // 0 water
@@ -103,6 +104,7 @@ export class CollisionGeometry {
     public inputLayout: GfxInputLayout;
 
     private vertexBuffer: GfxBuffer;
+    private vertexArrayBuffer: Float32Array;
     private vertexCount: number;
 
     constructor(private cache: GfxRenderCache, private collision: Collision) {
@@ -120,16 +122,35 @@ export class CollisionGeometry {
 
     public getOrCreateVertexBuffer() {
         if (!this.vertexBuffer) {
-            const assembled = this.assemble(this.collision.meshGrid, this.collision.heroGroups);
+            const assembled = this.getOrCreateVertexArrayBuffer();
             const device = this.cache.device;
             this.vertexBuffer = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, assembled.vertexArrayBuffer.buffer);
             device.setResourceName(this.vertexBuffer, `Collision (VB)`);
-            this.vertexCount = assembled.vertexCount;
         }
         return {
             vertexBuffer: this.vertexBuffer,
             vertexCount: this.vertexCount,
         };
+    }
+
+    public addToCameraCollision(dst: StaticCameraCollision): void {
+        const { vertexArrayBuffer } = this.getOrCreateVertexArrayBuffer();
+        const indices = new Uint32Array(this.vertexCount);
+        for (let i = 0; i < indices.length; i++)
+            indices[i] = i;
+        dst.addMesh(vertexArrayBuffer, this.vertexCount, indices, {
+            positionStride: CollisionProgram.elementsPerVertex,
+            modelMatrix: noclipSpaceFromRatchetSpace,
+        });
+    }
+
+    private getOrCreateVertexArrayBuffer() {
+        if (!this.vertexArrayBuffer) {
+            const assembled = this.assemble(this.collision.meshGrid, this.collision.heroGroups);
+            this.vertexArrayBuffer = assembled.vertexArrayBuffer;
+            this.vertexCount = assembled.vertexCount;
+        }
+        return { vertexArrayBuffer: this.vertexArrayBuffer, vertexCount: this.vertexCount };
     }
 
     private assemble(collisionOctants: CollisionOctant[], heroCollisionGroups: HeroCollisionGroups | null) {

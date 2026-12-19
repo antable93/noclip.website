@@ -320,7 +320,7 @@ function octreeNodeLineCheck(p0: ReadonlyVec3, dir: ReadonlyVec3, node: Collisio
             const v2 = indexData.vertices[i2];
 
             const t = rayTriangleIntersect(null, p0, dir, v0, v1, v2);
-            if (t >= 0.0 && t <= 1.0)
+            if (t > 0.0 && t <= 1.0)
                 return true;
         }
 

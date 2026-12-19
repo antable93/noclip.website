@@ -1,6 +1,6 @@
 import * as CRC32 from "crc-32";
 import { mat3, mat4, vec2, vec3 } from "gl-matrix";
-import { CameraController, computeViewMatrix, computeViewSpaceDepthFromWorldSpaceAABB } from "../Camera.js";
+import { CameraCollision, CameraController, computeViewMatrix, computeViewSpaceDepthFromWorldSpaceAABB, StaticCameraCollision } from "../Camera.js";
 import { colorCopy, colorLerp, colorNewCopy, White } from "../Color.js";
 import { AABB } from "../Geometry.js";
 import { GfxShaderLibrary } from "../gfx/helpers/GfxShaderLibrary.js";
@@ -381,6 +381,8 @@ class VertexData {
     public vertexBufferDescriptors: GfxVertexBufferDescriptor[];
     public indexBufferDescriptor: GfxIndexBufferDescriptor;
     public indexCount: number;
+    public collisionPositions: Float32Array;
+    public collisionIndices: Uint16Array;
 
     constructor(
         device: GfxDevice,
@@ -390,6 +392,8 @@ class VertexData {
         public bbox: AABB,
         public material_id: number,
     ) {
+        this.collisionPositions = new Float32Array(vertices);
+        this.collisionIndices = new Uint16Array(indices);
         this.indexBuffer = createBufferFromData(device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, new Uint16Array(indices).buffer);
         this.vertexBuffer = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, new Float32Array(vertices).buffer);
         this.indexCount = indices.length;
@@ -629,7 +633,7 @@ class RenderHackState {
     public enableLights = true;
 }
 
-export class ROTFDRenderer implements Viewer.SceneGfx {
+export class ROTFDRenderer implements Viewer.SceneGfx, CameraCollision {
     private program: GfxRenderProgramDescriptor;
     private gfxProgram: GfxProgram;
     public renderHelper: GfxRenderHelper;
@@ -654,6 +658,7 @@ export class ROTFDRenderer implements Viewer.SceneGfx {
     // node instances
     private omniInstances = new Map<number, OmniInstance>();
     private meshRenderers: MeshRenderer[] = [];
+    private collision = new StaticCameraCollision();
 
     constructor(private device: GfxDevice) {
         this.renderHelper = new GfxRenderHelper(device);
@@ -715,6 +720,14 @@ export class ROTFDRenderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(1/60);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this;
+    }
+
+    public lineCheck(p0: vec3, p1: vec3): boolean {
+        return this.collision.lineCheck(p0, p1);
     }
 
     private updateMaterialAnims(frame: number) {
@@ -986,17 +999,21 @@ export class ROTFDRenderer implements Viewer.SceneGfx {
         }
     }
 
-    private addMeshInfoFromNode(node: TotemNode, meshinfo: MeshInfo) {
+    private addMeshInfoFromNode(node: TotemNode, meshinfo: MeshInfo, collision: boolean = true) {
         this.addMeshInfo(node.global_transform, meshinfo, node.light_id, node.hfog_id);
+        if (collision)
+            for (const mesh of meshinfo.meshes)
+                this.collision.addMesh(mesh.collisionPositions, mesh.collisionPositions.length / 8,
+                    mesh.collisionIndices, { positionStride: 8, modelMatrix: node.global_transform });
     }
 
-    private addMeshNode(node: TotemNode, resid: number = node.resource_id) {
+    private addMeshNode(node: TotemNode, resid: number = node.resource_id, collision: boolean = true) {
         const meshInfo = this.meshes.get(resid);
         if (meshInfo === undefined) {
             console.log(`NO MESH ${resid}`);
             return;
         }
-        this.addMeshInfoFromNode(node, meshInfo);
+        this.addMeshInfoFromNode(node, meshInfo, collision);
     }
 
     private addSkinNode(node: TotemNode, resid: number = node.resource_id) {
@@ -1006,7 +1023,7 @@ export class ROTFDRenderer implements Viewer.SceneGfx {
             return;
         }
         for (const subskin of skinInfo.meshes) {
-            this.addMeshNode(node, subskin);
+            this.addMeshNode(node, subskin, false);
         }
     }
 
@@ -1019,7 +1036,7 @@ export class ROTFDRenderer implements Viewer.SceneGfx {
         for (const index of lodInfo.resources) {
             const meshInfo = this.meshes.get(index);
             if (meshInfo !== undefined) {
-                this.addMeshInfoFromNode(node, meshInfo);
+                this.addMeshInfoFromNode(node, meshInfo, false);
             }
             else if (this.skins.has(index)) {
                 this.addSkinNode(node, index);

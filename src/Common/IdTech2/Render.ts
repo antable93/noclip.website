@@ -1,4 +1,4 @@
-import { mat4, ReadonlyMat4, vec3 } from "gl-matrix";
+import { mat4, ReadonlyMat4, ReadonlyVec3, vec3 } from "gl-matrix";
 import ArrayBufferSlice from "../../ArrayBufferSlice.js";
 import { Camera, CameraController } from "../../Camera.js";
 import { createBufferFromData } from "../../gfx/helpers/BufferHelpers.js";
@@ -665,6 +665,7 @@ class RenderOptions {
 
 export class BSPRenderer {
     public modelRenderers: BSPModelRenderer[] = [];
+    private collisionEntities: BSPEntity[] = [];
 
     private inputLayout: GfxInputLayout;
     private vertexBuffer: GfxBuffer;
@@ -737,7 +738,24 @@ export class BSPRenderer {
 
             const modelRenderer = this.modelRenderers[entity.bmodel];
             modelRenderer.visible = true;
+            if (entity.bmodel !== 0)
+                this.collisionEntities.push(entity);
         }
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        if (this.bsp.lineCheck(p0, p1))
+            return true;
+
+        const localP0 = vec3.create();
+        const localP1 = vec3.create();
+        for (const entity of this.collisionEntities) {
+            vec3.sub(localP0, p0, entity.origin);
+            vec3.sub(localP1, p1, entity.origin);
+            if (this.bsp.lineCheck(localP0, localP1, entity.bmodel!))
+                return true;
+        }
+        return false;
     }
 
     public prepareToRender(renderInstManager: GfxRenderInstManager, view: View, worldLightingState: WorldLightingState): void {
@@ -790,6 +808,19 @@ export class IdTech2Renderer implements SceneGfx {
 
     public adjustCameraController(c: CameraController): void {
         c.setSceneMoveSpeedMult(4/60);
+    }
+
+    public getCameraCollision(): this {
+        return this;
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        const bspP0 = vec3.fromValues(-p0[2], -p0[0], p0[1]);
+        const bspP1 = vec3.fromValues(-p1[2], -p1[0], p1[1]);
+        for (const bspRenderer of this.bspRenderers)
+            if (bspRenderer.lineCheck(bspP0, bspP1))
+                return true;
+        return false;
     }
 
     private prepareToRender(renderInstManager: GfxRenderInstManager, viewerInput: ViewerRenderInput): void {

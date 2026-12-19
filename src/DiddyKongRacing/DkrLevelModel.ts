@@ -11,6 +11,7 @@ import { BatchBuilder } from "./DkrObjectModel.js";
 import { DkrTriangleBatch, SIZE_OF_TRIANGLE_FACE, SIZE_OF_VERTEX } from "./DkrTriangleBatch.js";
 import { Mat4Identity } from "../MathHelpers.js";
 import { GfxRenderCache } from "../gfx/render/GfxRenderCache.js";
+import { StaticCameraCollision } from '../Camera.js';
 
 const SIZE_OF_LEVEL_SEGMENT_HEADER = 0x44;
 const SIZE_OF_BATCH_INFO = 12;
@@ -121,6 +122,12 @@ export class DkrLevelModel {
 
     public getTextureIndices(): number[] {
         return this.textureIndices;
+    }
+
+    public addToCameraCollision(dst: StaticCameraCollision): boolean {
+        for (let i = 0; i < this.drawCalls.length; i++)
+            this.drawCalls[i].addToCameraCollision(dst);
+        return this.drawCalls.length > 0;
     }
 
     public prepareToRender(device: GfxDevice, renderInstManager: GfxRenderInstManager, viewerInput: ViewerRenderInput): void {

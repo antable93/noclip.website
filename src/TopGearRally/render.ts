@@ -3,7 +3,7 @@ import * as RDP from "../Common/N64/RDP.js";
 import * as F3DEX from "./f3dex.js";
 import { RenderData, F3DEX_Program } from "../BanjoKazooie/render.js";
 import { RSP_Geometry, DrawCall, translateCullMode, getImageFormatString } from "./f3dex.js";
-import { CameraController, computeViewMatrix } from "../Camera.js";
+import { CameraCollision, CameraController, computeViewMatrix, StaticCameraCollision } from "../Camera.js";
 import { calcTextureMatrixFromRSPState } from "../Common/N64/RSP.js";
 import {
     makeBackbufferDescSimple,
@@ -477,6 +477,8 @@ export class TGRRenderer implements SceneGfx, Destroyable {
     // Map from raw instance index to the draw call group index for animation updates.
     private readonly rawIndexToGroupIdx: Map<number, number> = new Map();
     private animTexElapsedMs = 0;
+    private collision = new StaticCameraCollision();
+    private hasCollision = false;
 
     /**
      * Constructor.
@@ -721,6 +723,10 @@ export class TGRRenderer implements SceneGfx, Destroyable {
         c.setSceneMoveSpeedMult(1.0);
     }
 
+    public getCameraCollision(): CameraCollision | null {
+        return this.hasCollision ? this.collision : null;
+    }
+
     /**
      * Release all GPU resources.
      *
@@ -953,6 +959,11 @@ export class TGRRenderer implements SceneGfx, Destroyable {
         // Build per-instance draw call groups with transform
         // matrices.
         const isSeasonWinner = this.trackIndex === 10;
+        const animatedRawIndices = new Set<number>();
+        for (const anim of track.animEntries) {
+            if (anim.type <= 3 || anim.type === 7)
+                animatedRawIndices.add(anim.data);
+        }
 
         // Find the banner DL offset: raw instance 1 is always
         // the banner. All instances sharing this DL offset are
@@ -1007,6 +1018,23 @@ export class TGRRenderer implements SceneGfx, Destroyable {
                 const dci = new TGRDrawCallInstance(this.renderData, drawMatrices, dc);
                 dci.isTransparent = isTransparent;
                 group.drawCallInstances.push(dci);
+
+                if (!isSeasonWinner && !isTransparent && !animatedRawIndices.has(inst.rawIndex)) {
+                    const collisionPositions = new Float32Array(dc.indexCount * 3);
+                    const collisionIndices = new Uint32Array(dc.indexCount);
+                    for (let index = dc.firstIndex; index < dc.firstIndex + dc.indexCount; index += 3) {
+                        const v0 = sharedOutput.vertices[sharedOutput.indices[index]];
+                        const v1 = sharedOutput.vertices[sharedOutput.indices[index + 1]];
+                        const v2 = sharedOutput.vertices[sharedOutput.indices[index + 2]];
+                        const dst = index - dc.firstIndex;
+                        collisionPositions.set([v0.x, v0.y, v0.z, v1.x, v1.y, v1.z, v2.x, v2.y, v2.z], dst * 3);
+                        collisionIndices[dst] = dst;
+                        collisionIndices[dst + 1] = dst + 1;
+                        collisionIndices[dst + 2] = dst + 2;
+                    }
+                    this.collision.addMesh(collisionPositions, dc.indexCount, collisionIndices, { modelMatrix: m });
+                    this.hasCollision = true;
+                }
             }
 
             if (group.drawCallInstances.length > 0) {

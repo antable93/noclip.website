@@ -16,6 +16,7 @@ import { fillVec4, fillMatrix4x2, fillMatrix4x3, fillMatrix4x4, fillVec4v } from
 import { clamp, computeModelMatrixSRT, Vec3One, Vec3Zero, Vec3UnitY, calcBillboardMatrix, CalcBillboardFlags } from '../MathHelpers.js';
 import { LevelGlobals } from './actor.js';
 import { calcTextureMatrixFromRSPState } from '../Common/N64/RSP.js';
+import { StaticCameraCollision } from '../Camera.js';
 
 const viewMatrixScratch = mat4.create();
 const modelViewScratch = mat4.create();
@@ -368,6 +369,28 @@ export class ModelRenderer {
             this.renderers[i].animator.forceLoop = true;
             for (let j = 0; j < this.renderers[i].materials.length; j++)
                 this.renderers[i].materials[j].forceLoop();
+        }
+    }
+
+    public addToCameraCollision(dst: StaticCameraCollision): void {
+        if (this.isSkybox)
+            return;
+        const output = this.renderData.sharedOutput;
+        const positions = this.renderData.vertexBufferData;
+        for (let i = 0; i < this.renderers.length; i++) {
+            const node = this.nodes[i];
+            if (node.model === undefined || node.model.rspOutput === null)
+                continue;
+            const rspOutput = node.model.rspOutput;
+            for (let j = 0; j < rspOutput.drawCalls.length; j++) {
+                const drawCall = rspOutput.drawCalls[j];
+                dst.addMesh(positions, output.vertices.length, output.indices, {
+                    positionStride: 10,
+                    indexOffset: drawCall.firstIndex,
+                    indexCount: drawCall.indexCount,
+                    modelMatrix: this.renderers[i].modelMatrix,
+                });
+            }
         }
     }
 

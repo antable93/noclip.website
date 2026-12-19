@@ -22,6 +22,7 @@ import { NITRO_Program } from '../SuperMario64DS/render.js';
 import { GfxrAttachmentSlot } from '../gfx/render/GfxRenderGraph.js';
 import { GfxRenderHelper } from '../gfx/render/GfxRenderHelper.js';
 import { GfxRenderCache } from '../gfx/render/GfxRenderCache.js';
+import { CameraCollision, StaticCameraCollision } from '../Camera.js';
 
 const pathBase = `MarioKartDS`;
 class ModelCache {
@@ -72,6 +73,7 @@ export class MKDSRenderer implements Viewer.SceneGfx {
     public courseRenderer: MDL0Renderer;
     public skyboxRenderer: MDL0Renderer | null = null;
     public objectRenderers: MDL0Renderer[] = [];
+    private cameraCollision: StaticCameraCollision | null = null;
 
     constructor(device: GfxDevice) {
         this.renderHelper = new GfxRenderHelper(device);
@@ -79,6 +81,16 @@ export class MKDSRenderer implements Viewer.SceneGfx {
 
     public getCache() {
         return this.renderHelper.renderCache;
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            this.courseRenderer.addToCameraCollision(this.cameraCollision);
+            for (let i = 0; i < this.objectRenderers.length; i++)
+                this.objectRenderers[i].addToCameraCollision(this.cameraCollision);
+        }
+        return this.cameraCollision;
     }
 
     private prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {

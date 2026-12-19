@@ -3,7 +3,7 @@ import * as UI from './ui.js';
 
 import InputManager from './InputManager.js';
 import { SceneDesc, SceneGroup } from "./SceneBase.js";
-import { CameraController, Camera, XRCameraController, CameraUpdateResult } from './Camera.js';
+import { CameraCollision, CameraController, Camera, XRCameraController, CameraUpdateResult } from './Camera.js';
 import { GfxDevice, GfxSwapChain, GfxStatisticsGroup, GfxTexture, makeTextureDescriptor2D, GfxFormat, GfxPlatform } from './gfx/platform/GfxPlatform.js';
 import { createSwapChainForWebGL2, gfxDeviceGetImpl_GL, GfxPlatformWebGL2Config } from './gfx/platform/GfxPlatformWebGL2.js';
 import { createSwapChainForWebGPU, GfxPlatformWebGPUConfig } from './gfx/platform/GfxPlatformWebGPU.js';
@@ -50,6 +50,7 @@ export interface SceneGfx {
     textureHolder?: UI.TextureListHolder;
     createPanels?(): UI.Panel[];
     createCameraController?(): CameraController;
+    getCameraCollision?(): CameraCollision | null;
     adjustCameraController?(c: CameraController): void;
     getDefaultWorldMatrix?(dst: mat4): void;
     serializeSaveState?(dst: ArrayBuffer, offs: number): number;
@@ -269,11 +270,17 @@ export class Viewer {
 
     public setCameraController(cameraController: CameraController) {
         this.cameraController = cameraController;
+        cameraController.camera = this.camera;
+        this.inputManager.setPointerLock(cameraController.usePointerLock !== false);
 
         if (this.scene !== null && this.scene.adjustCameraController !== undefined)
             this.scene.adjustCameraController(cameraController);
 
-        this.cameraController.camera = this.camera;
+        if (cameraController.setCollision !== undefined) {
+            const collision = this.scene?.getCameraCollision?.() ?? null;
+            cameraController.setCollision(collision);
+        }
+
         this.cameraController.forceUpdate = true;
     }
 

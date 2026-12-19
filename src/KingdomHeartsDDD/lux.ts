@@ -17,6 +17,7 @@ import { fillMatrix4x3, fillMatrix4x4, fillVec4 } from "../gfx/helpers/UniformBu
 import { makeBackbufferDescSimple, opaqueBlackFullClearRenderPassDescriptor } from "../gfx/helpers/RenderGraphHelpers";
 import { GfxrAttachmentSlot } from "../gfx/render/GfxRenderGraph";
 import { AABB } from "../Geometry";
+import { CameraCollision, StaticCameraCollision } from "../Camera";
 
 // Shared code between DDD and BBS, herein prefixed with "Lux"
 // Credit to OOT3D for the basis of the skeletal animation code
@@ -291,8 +292,12 @@ export class LuxShapeRenderer implements Destroyable {
     private currentTXAFrame: number = 0;
     private bindingLayouts: GfxBindingLayoutDescriptor[];
     private cullMode: GfxCullMode;
+    private collisionShape: LuxShape;
+    private collisionScale: number;
 
     constructor(cache: GfxRenderCache, shape: LuxShape, scale: number, private material: LuxMaterialInstance, txa?: LuxTextureAnimation, protected isSkybox: boolean = false, protected isBackground: boolean = false, boneCount: number = 0) {
+        this.collisionShape = shape;
+        this.collisionScale = scale;
         const isTranslucent = (shape.attribute & LuxShapeAttribute.BLEND_SEMITRANSPARENT) !== 0;
         const additiveBlend = (shape.attribute & LuxShapeAttribute.BLEND_ADDITIVE) !== 0;
         const transparent = isTranslucent || additiveBlend;
@@ -391,6 +396,15 @@ export class LuxShapeRenderer implements Destroyable {
 
     public setCullingOverride(v: boolean) {
         this.megaStateFlags.cullMode = v ? GfxCullMode.None : this.cullMode;
+    }
+
+    public addCameraCollision(dst: StaticCameraCollision, shiftMatrix: ReadonlyMat4): void {
+        if (this.collisionShape.weights.length !== 0)
+            return;
+        const transform = mat4.create();
+        mat4.fromScaling(transform, [this.collisionScale, this.collisionScale, this.collisionScale]);
+        mat4.mul(transform, shiftMatrix, transform);
+        dst.addMesh(this.collisionShape.vertices, this.collisionShape.vertexCount, this.collisionShape.indices, { modelMatrix: transform });
     }
 
     public destroy(device: GfxDevice): void {
@@ -584,6 +598,17 @@ export class LuxModelRenderer implements Destroyable, Layer {
         }
     }
 
+    public addCameraCollision(dst: StaticCameraCollision, selectedSets: number[]): void {
+        if (!this.visible || this.isSkybox || this.isBackground || this.animation !== undefined)
+            return;
+        for (const instance of this.instances) {
+            if (instance.setId !== -1 && !selectedSets.includes(instance.setId))
+                continue;
+            for (const shape of this.shapes)
+                shape.addCameraCollision(dst, instance.shiftMatrix);
+        }
+    }
+
     public destroy(device: GfxDevice): void {
         for (const shape of this.shapes) {
             shape.destroy(device);
@@ -724,6 +749,15 @@ export class LuxRoomRenderer implements Destroyable {
         }
     }
 
+    public buildCameraCollision(): StaticCameraCollision {
+        const collision = new StaticCameraCollision();
+        for (const model of this.parts)
+            model.addCameraCollision(collision, this.selectedSetIndices);
+        for (const model of this.objects)
+            model.addCameraCollision(collision, this.selectedSetIndices);
+        return collision;
+    }
+
     public destroy(device: GfxDevice) {
         for (const mr of [...this.parts, ...this.objects]) {
             mr.destroy(device);
@@ -745,6 +779,7 @@ export class LuxRenderer implements SceneGfx {
     protected textures: LuxTexture[];
     protected renderHelper: GfxRenderHelper;
     private renderInstListMain = new GfxRenderInstList();
+    private cameraCollision: StaticCameraCollision | null = null;
 
     constructor(device: GfxDevice, protected clearColor: number[], protected useCullingDefault: boolean) {
         this.textureHolder = new FakeTextureHolder([]);
@@ -771,6 +806,12 @@ export class LuxRenderer implements SceneGfx {
         this.prepareToRender(device, viewerInput);
         builder.execute();
         this.renderInstListMain.reset();
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null)
+            this.cameraCollision = this.roomRenderer!.buildCameraCollision();
+        return this.cameraCollision;
     }
 
     protected prepareToRender(device: GfxDevice, viewerInput: ViewerRenderInput): void {

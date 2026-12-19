@@ -15,7 +15,7 @@ import { assert, assertExists } from '../util.js';
 import { makeBackbufferDescSimple, opaqueBlackFullClearRenderPassDescriptor } from '../gfx/helpers/RenderGraphHelpers.js';
 import { FakeTextureHolder } from '../TextureHolder.js';
 import { SceneContext } from '../SceneBase.js';
-import { CameraController } from '../Camera.js';
+import { CameraCollision, CameraController, StaticCameraCollision } from '../Camera.js';
 import { GfxrAttachmentSlot } from '../gfx/render/GfxRenderGraph.js';
 import { GfxRenderHelper } from '../gfx/render/GfxRenderHelper.js';
 import { GfxRenderCache } from '../gfx/render/GfxRenderCache.js';
@@ -74,6 +74,7 @@ export class MPHSceneRenderer implements Viewer.SceneGfx {
 
     public stageRenderer: MPHRenderer;
     public objectRenderers: MPHRenderer[] = [];
+    private cameraCollision: StaticCameraCollision | null = null;
 
     constructor(device: GfxDevice) {
         this.renderHelper = new GfxRenderHelper(device);
@@ -85,6 +86,14 @@ export class MPHSceneRenderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(8/60);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            this.stageRenderer.addCameraCollision(this.cameraCollision);
+        }
+        return this.cameraCollision;
     }
 
     private prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {

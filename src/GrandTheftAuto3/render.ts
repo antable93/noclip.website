@@ -8,7 +8,7 @@ import { DeviceProgram } from "../Program.js";
 import { convertToTriangleIndexBuffer, filterDegenerateTriangleIndexBuffer, GfxTopology } from "../gfx/helpers/TopologyHelpers.js";
 import { fillMatrix4x3, fillMatrix4x4, fillColor } from "../gfx/helpers/UniformBufferHelpers.js";
 import { mat4, quat, vec3, vec2 } from "gl-matrix";
-import { CameraController, computeViewSpaceDepthFromWorldSpaceAABB } from "../Camera.js";
+import { CameraCollision, CameraController, computeViewSpaceDepthFromWorldSpaceAABB, StaticCameraCollision } from "../Camera.js";
 import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper.js";
 import { align, assert } from "../util.js";
 import { makeBackbufferDescSimple, standardFullClearRenderPassDescriptor } from "../gfx/helpers/RenderGraphHelpers.js";
@@ -719,7 +719,7 @@ const bindingLayouts: GfxBindingLayoutDescriptor[] = [
     ] },
 ];
 
-export class GTA3Renderer implements Viewer.SceneGfx {
+export class GTA3Renderer implements Viewer.SceneGfx, CameraCollision {
     public renderers: GraphObjBase[] = [];
     public textureArrays: TextureArray[] = [];
     public onstatechanged!: () => void;
@@ -730,6 +730,7 @@ export class GTA3Renderer implements Viewer.SceneGfx {
     private renderInstListMain = new GfxRenderInstList();
     private weather = 0;
     private scenarioSelect: UI.SingleSelect;
+    private collision = new StaticCameraCollision();
 
     constructor(device: GfxDevice, private colorSets: ColorSet[], private weatherTypes: string[], private weatherPeriods: number, private waterOrigin: number[]) {
         this.renderHelper = new GfxRenderHelper(device);
@@ -737,6 +738,28 @@ export class GTA3Renderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(0.01);
+    }
+
+    public addCollisionMesh(mesh: MeshInstance): void {
+        for (const frag of mesh.frags) {
+            const positions = new Float32Array(frag.vertices * 3);
+            for (let i = 0; i < frag.vertices; i++) {
+                frag.fillPosition(scratchVec3, i);
+                positions[i * 3 + 0] = scratchVec3[0];
+                positions[i * 3 + 1] = scratchVec3[1];
+                positions[i * 3 + 2] = scratchVec3[2];
+            }
+            this.collision.addMesh(positions, frag.vertices, frag.indices,
+                { modelMatrix: mesh.modelMatrix });
+        }
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this;
+    }
+
+    public lineCheck(p0: vec3, p1: vec3): boolean {
+        return this.collision.lineCheck(p0, p1);
     }
 
     public prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {

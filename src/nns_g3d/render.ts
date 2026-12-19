@@ -1,7 +1,7 @@
 
 import { mat2d, mat4 } from "gl-matrix";
 import AnimationController from "../AnimationController.js";
-import { computeViewMatrix, computeViewMatrixSkybox } from "../Camera.js";
+import { computeViewMatrix, computeViewMatrixSkybox, StaticCameraCollision } from "../Camera.js";
 import { White, colorNewCopy } from "../Color.js";
 import { AABB } from "../Geometry.js";
 import { CalcBillboardFlags, calcBillboardMatrix } from "../MathHelpers.js";
@@ -224,6 +224,14 @@ class ShapeInstance {
     public destroy(device: GfxDevice): void {
         this.vertexData.destroy(device);
     }
+
+    public addToCameraCollision(dst: StaticCameraCollision): void {
+        const data = this.vertexData.nitroVertexData;
+        dst.addMesh(data.packedVertexBuffer, data.packedVertexBuffer.length / NITRO_GX.VERTEX_SIZE, data.indexBuffer, {
+            positionStride: NITRO_GX.VERTEX_SIZE,
+            modelMatrix: this.node.modelMatrix,
+        });
+    }
 }
 
 export const nnsG3dBindingLayouts: GfxBindingLayoutDescriptor[] = [{ numUniformBuffers: 3, numSamplers: 1 }];
@@ -373,5 +381,14 @@ export class MDL0Renderer {
             this.materialInstances[i].destroy(device);
         for (let i = 0; i < this.shapeInstances.length; i++)
             this.shapeInstances[i].destroy(device);
+    }
+
+    public addToCameraCollision(dst: StaticCameraCollision): void {
+        if (this.isSkybox)
+            return;
+        for (let i = 0; i < this.nodes.length; i++)
+            this.nodes[i].calcMatrix(this.modelMatrix);
+        for (let i = 0; i < this.shapeInstances.length; i++)
+            this.shapeInstances[i].addToCameraCollision(dst);
     }
 }

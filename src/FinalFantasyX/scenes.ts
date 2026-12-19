@@ -9,7 +9,7 @@ import { SceneContext } from '../SceneBase.js';
 import { FakeTextureHolder, TextureMapping } from '../TextureHolder.js';
 import { assert, assertExists, hexzero, nArray } from '../util.js';
 import { ActorModelData, ActorPartInstance, applyEffect, FFXProgram, FFXToNoclip, findTextureIndex, FullScreenColor, LevelModelData, LevelPartInstance, prevFrameBinding, ShatterParticleInstance, TextureData } from "./render.js";
-import { CameraController } from "../Camera.js";
+import { CameraCollision, CameraController, StaticCameraCollision } from "../Camera.js";
 import { mat4, ReadonlyVec3, vec3, vec4 } from "gl-matrix";
 import AnimationController from "../AnimationController.js";
 import { NamedArrayBufferSlice } from "../DataFetcher.js";
@@ -161,6 +161,7 @@ export class FFXRenderer implements Viewer.SceneGfx {
         visibleShardCount: 1,
     };
     private subScene: FFXRenderer | null = null;
+    private cameraCollision: StaticCameraCollision | null = null;
 
     constructor(public renderHelper: GfxRenderHelper, public levelObjects: LevelObjectHolder, public textureData: TextureData[], public modelData: Destroyable[], private shared: FFXShared) {
         for (let tex of textureData)
@@ -170,6 +171,22 @@ export class FFXRenderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(.03);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            for (const part of this.levelObjects.parts) {
+                if (part.part.isSkybox || !part.visible)
+                    continue;
+                const model = part.data.model;
+                this.cameraCollision.addMesh(model.vertexData, model.vertexData.length / 13, model.indexData, {
+                    positionStride: 13,
+                    modelMatrix: part.modelMatrix,
+                });
+            }
+        }
+        return this.cameraCollision;
     }
 
     public getDefaultWorldMatrix(dst: mat4): void {

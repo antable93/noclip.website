@@ -2,7 +2,7 @@
 // New UI system
 
 import { GIT_SHORT_REVISION, GITHUB_REVISION_URL, GITHUB_URL, IS_DEVELOPMENT } from './BuildVersion.js';
-import { Camera, CameraController, CameraControllerClass, FPSCameraController, OrbitCameraController, OrthoCameraController } from './Camera.js';
+import { Camera, CameraController, CameraControllerClass, FPSCameraController, OrbitCameraController, OrthoCameraController, WalkCameraController } from './Camera.js';
 import { Color, colorToCSS } from './Color.js';
 import { DebugFloaterHolder } from './DebugFloaters.js';
 import { GlobalGrabManager } from './GrabManager.js';
@@ -19,6 +19,8 @@ import * as Viewer from './viewer.js';
 import logoURL from './assets/logo.png';
 import { AntialiasingMode } from './gfx/helpers/RenderGraphHelpers.js';
 import { TextureCanvas } from './TextureViewer.js';
+import { mat4 } from 'gl-matrix';
+import { getSavedSpawnPoint, refreshSavedSpawnPoints, setSavedSpawnPoint } from './SpawnPoints.js';
 
 export const HIGHLIGHT_COLOR = 'rgb(210, 30, 30)';
 export const COOL_BLUE_COLOR = 'rgb(20, 105, 215)';
@@ -1142,6 +1144,36 @@ class SceneSelect extends Panel {
         this.sceneDescList.setHighlighted(this.sceneDescs.indexOf(this.currentSceneDesc));
     }
 
+    public selectAdjacentScene(offset: number): void {
+        if (this.currentSceneGroup === undefined || this.currentSceneDesc === undefined)
+            return;
+
+        const sceneDescs = this.currentSceneGroup.sceneDescs.filter((sceneDesc) => typeof sceneDesc !== 'string') as SceneDesc[];
+        if (sceneDescs.length === 0)
+            return;
+
+        const currentIndex = sceneDescs.indexOf(this.currentSceneDesc);
+        const nextIndex = currentIndex + offset;
+        if (nextIndex >= 0 && nextIndex < sceneDescs.length) {
+            this.selectSceneDesc(sceneDescs[nextIndex]);
+            return;
+        }
+
+        const sceneGroups = this.sceneGroups.filter((group): group is SceneGroup =>
+            typeof group !== 'string' &&
+            !group.hidden &&
+            group.sceneDescs.some((sceneDesc) => typeof sceneDesc !== 'string')
+        );
+        const groupIndex = sceneGroups.indexOf(this.currentSceneGroup);
+        if (groupIndex < 0 || sceneGroups.length === 0)
+            return;
+
+        const nextGroupIndex = (groupIndex + Math.sign(offset) + sceneGroups.length) % sceneGroups.length;
+        const nextGroup = sceneGroups[nextGroupIndex];
+        const nextGroupSceneDescs = nextGroup.sceneDescs.filter((sceneDesc) => typeof sceneDesc !== 'string') as SceneDesc[];
+        this.selectSceneDesc(nextGroupSceneDescs[offset > 0 ? 0 : nextGroupSceneDescs.length - 1]);
+    }
+
     private setSceneGroups(sceneGroups: (string | SceneGroup)[]) {
         this.sceneGroups = sceneGroups;
         this.sceneGroupList.setItems(sceneGroups.map((g): ScrollSelectItem => {
@@ -1895,7 +1927,7 @@ export class RadioButtons implements Widget {
 
 class ViewerSettings extends Panel {
     private fovSlider: Slider;
-    private camControllerClasses: CameraControllerClass[] = [FPSCameraController, OrbitCameraController, OrthoCameraController];
+    private camControllerClasses: CameraControllerClass[] = [FPSCameraController, OrbitCameraController, OrthoCameraController, WalkCameraController];
     private camRadioButtons: RadioButtons;
     private camSpeedSlider: Slider;
     private invertYCheckbox: Checkbox;
@@ -1911,7 +1943,7 @@ class ViewerSettings extends Panel {
         this.contents.style.lineHeight = '36px';
 
         // Don't change the order
-        this.camRadioButtons = new RadioButtons('Camera Controls', ['WASD', 'Orbit', 'Ortho']);
+        this.camRadioButtons = new RadioButtons('Camera Controls', ['WASD', 'Orbit', 'Ortho', 'Walk']);
         this.camRadioButtons.onselectedchange = () => {
             if (ui.studioModeEnabled)
                 return;
@@ -1919,6 +1951,21 @@ class ViewerSettings extends Panel {
             this.setCameraControllerIndex(this.camRadioButtons.selectedIndex);
         };
         this.contents.appendChild(this.camRadioButtons.elem);
+
+        const walkButton = document.createElement('button');
+        walkButton.textContent = 'Walk / Teleport to Level';
+        walkButton.style.width = '100%';
+        walkButton.style.height = '28px';
+        walkButton.onclick = () => {
+            if (ui.studioModeEnabled)
+                return;
+            const controller = new WalkCameraController(false);
+            this.viewer.setCameraController(controller);
+            controller.teleportToLevel();
+            this.cameraControllerSelected(WalkCameraController);
+            this.updateCameraSpeedFromSlider();
+        };
+        this.contents.appendChild(walkButton);
 
         this.fovSlider = new Slider();
         this.fovSlider.setLabel("Field of View");
@@ -1963,8 +2010,7 @@ class ViewerSettings extends Panel {
     }
 
     public setCameraControllerIndex(idx: number) {
-        const index = this.camRadioButtons.selectedIndex;
-        const cameraControllerClass = this.camControllerClasses[index];
+        const cameraControllerClass = this.camControllerClasses[idx];
         this.setCameraControllerClass(cameraControllerClass);
     }
 
@@ -2758,6 +2804,157 @@ class PlayPauseButton extends SingleIconButton {
     }
 }
 
+class WalkButton extends SingleIconButton {
+    public onwalk: (() => void | Promise<void>) | null = null;
+    private approved = false;
+
+    constructor() {
+        super();
+        this.icon.textContent = 'WALK';
+        this.icon.style.font = 'bold 11px sans-serif';
+        this.icon.style.width = '52px';
+        this.elem.style.width = '52px';
+        this.tooltipElem.textContent = 'Walk / Teleport to Level';
+    }
+
+    public onClick(): void {
+        this.onwalk?.();
+    }
+
+    public setWalking(walking: boolean): void {
+        this.icon.textContent = walking ? 'WALKING' : this.approved ? 'WALK ✓' : 'WALK';
+        this.icon.style.fontSize = walking ? '9px' : '11px';
+        this.icon.style.background = walking ? HIGHLIGHT_COLOR : '';
+        this.setIsOpen(walking);
+    }
+
+    public setApproved(approved: boolean): void {
+        this.approved = approved;
+        this.tooltipElem.textContent = approved ? 'Spawn Approved — Walk / Teleport' : 'Walk / Teleport to Level';
+        this.icon.textContent = this.isOpen ? 'WALKING' : approved ? 'WALK ✓' : 'WALK';
+    }
+}
+
+class SceneNavigationButton extends SingleIconButton {
+    constructor(label: string, tooltip: string, private onNavigate: () => void) {
+        super();
+        this.icon.textContent = label;
+        this.icon.style.font = 'bold 20px sans-serif';
+        this.tooltipElem.textContent = tooltip;
+    }
+
+    public onClick(): void {
+        this.onNavigate();
+    }
+}
+
+class SpawnVerification {
+    public elem = document.createElement('div');
+    private yesButton = document.createElement('button');
+    private noButton = document.createElement('button');
+    private markButton = document.createElement('button');
+    private label = document.createElement('span');
+    private manualMode = false;
+
+    constructor(private ui: UI) {
+        this.elem.style.position = 'fixed';
+        this.elem.style.bottom = '72px';
+        this.elem.style.left = '50%';
+        this.elem.style.transform = 'translateX(-50%)';
+        this.elem.style.padding = '6px 8px';
+        this.elem.style.background = 'rgba(0, 0, 0, 0.85)';
+        this.elem.style.color = 'white';
+        this.elem.style.font = '14px sans-serif';
+        this.elem.style.pointerEvents = 'auto';
+        this.elem.style.display = 'none';
+        this.elem.style.gap = '8px';
+        this.elem.style.alignItems = 'center';
+
+        this.label.textContent = 'Is this the correct player spawn?';
+        this.yesButton.textContent = 'Yes';
+        this.noButton.textContent = 'No';
+        this.markButton.textContent = 'Mark Current Spawn';
+        this.yesButton.onclick = () => { void this.confirm(); };
+        this.noButton.onclick = () => this.reject();
+        this.markButton.onclick = () => { void this.mark(); };
+        this.elem.append(this.label, this.yesButton, this.noButton, this.markButton);
+        this.setManualMode(false);
+    }
+
+    public show(): void {
+        this.elem.style.display = 'flex';
+        if (getSavedSpawnPoint(this.ui.getSceneSpawnId() ?? '')) {
+            this.label.textContent = 'Spawn approved. Click Yes to update or No to manually mark a new one.';
+            this.setManualMode(false);
+        } else {
+            this.setManualMode(false);
+        }
+    }
+
+    public hide(): void {
+        this.elem.style.display = 'none';
+    }
+
+    private setManualMode(v: boolean): void {
+        this.manualMode = v;
+        setElementVisible(this.yesButton, !v);
+        setElementVisible(this.noButton, !v);
+        setElementVisible(this.markButton, v);
+        if (v) {
+            const existing = getSavedSpawnPoint(this.ui.getSceneSpawnId() ?? '') !== null;
+            this.label.textContent = existing
+                ? 'Move with WASD, then mark to replace the approved spawn.'
+                : 'Move with WASD, then mark the correct spawn.';
+        } else {
+            this.label.textContent = 'Is this the correct player spawn?';
+        }
+    }
+
+    private async confirm(): Promise<void> {
+        await this.saveCurrent();
+    }
+
+    private reject(): void {
+        this.setManualMode(true);
+    }
+
+    private async mark(): Promise<void> {
+        if (!this.manualMode)
+            return;
+        await this.saveCurrent();
+    }
+
+    private async saveCurrent(): Promise<void> {
+        const sceneId = this.ui.getSceneSpawnId();
+        if (sceneId === null || !IS_DEVELOPMENT) {
+            this.label.textContent = 'Spawn saving is only available in development.';
+            return;
+        }
+        let response: Response;
+        try {
+            response = await fetch('/__spawn-point', {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ sceneId, matrix: Array.from(this.ui.viewer.camera.worldMatrix) }),
+            });
+        } catch (error: unknown) {
+            console.error('Failed to save spawn point:', error);
+            this.label.textContent = 'Failed to save spawn point.';
+            return;
+        }
+        if (!response.ok) {
+            this.label.textContent = `Failed to save spawn (${response.status}).`;
+            return;
+        }
+        setSavedSpawnPoint(sceneId, Array.from(this.ui.viewer.camera.worldMatrix));
+        this.ui.walkButton.setApproved(true);
+        this.ui.viewer.oncamerachanged(true);
+        this.label.textContent = 'Spawn replaced and saved to src/SpawnPoints.json.';
+        await new Promise((resolve) => window.setTimeout(resolve, 750));
+        this.hide();
+    }
+}
+
 export class UI {
     public elem: HTMLElement;
 
@@ -2782,6 +2979,10 @@ export class UI {
     public cameraSpeedIndicator = new CameraSpeedIndicator();
     private bottomBar = new BottomBar();
     public playPauseButton = new PlayPauseButton();
+    public walkButton = new WalkButton();
+    public previousSceneButton: SceneNavigationButton;
+    public nextSceneButton: SceneNavigationButton;
+    private spawnVerification: SpawnVerification;
     private shareButton = new ShareButton();
     private fullscreenButton = new FullscreenButton();
 
@@ -2798,6 +2999,8 @@ export class UI {
 
     constructor(public viewer: Viewer.Viewer) {
         this.toplevel = document.createElement('div');
+        this.previousSceneButton = new SceneNavigationButton('←', 'Previous Level', () => this.sceneSelect?.selectAdjacentScene(-1));
+        this.nextSceneButton = new SceneNavigationButton('→', 'Next Level', () => this.sceneSelect?.selectAdjacentScene(1));
 
         this.sceneUIContainer = document.createElement('div');
         this.sceneUIContainer.style.pointerEvents = 'none';
@@ -2844,7 +3047,32 @@ export class UI {
         this.toplevel.appendChild(this.debugFloaterHolder.elem);
 
         this.toplevel.appendChild(this.bottomBar.elem);
+        this.spawnVerification = new SpawnVerification(this);
+        this.toplevel.appendChild(this.spawnVerification.elem);
         this.bottomBar.addWidgets(BottomBarArea.Left, this.cameraSpeedIndicator);
+        this.bottomBar.addWidgets(BottomBarArea.Left, this.previousSceneButton);
+        this.bottomBar.addWidgets(BottomBarArea.Left, this.walkButton);
+        this.bottomBar.addWidgets(BottomBarArea.Left, this.nextSceneButton);
+        this.walkButton.onwalk = async () => {
+            if (this.studioModeEnabled)
+                return;
+            try {
+                await refreshSavedSpawnPoints();
+            } catch (error: unknown) {
+                console.error('Failed to load saved spawn points:', error);
+            }
+            const usedStoredSpawn = this.applyStoredSpawn();
+            const controller = new WalkCameraController();
+            this.viewer.setCameraController(controller);
+            const didTeleport = usedStoredSpawn || controller.teleportToLevel();
+            this.viewerSettings.cameraControllerSelected(WalkCameraController);
+            this.walkButton.setWalking(true);
+            this.viewer.oncamerachanged(true);
+            this.setMouseActive();
+            if (!didTeleport)
+                this.walkButton.tooltipElem.textContent = 'Walk mode active; no surface found';
+            this.spawnVerification.show();
+        };
         this.bottomBar.addWidgets(BottomBarArea.Center, this.playPauseButton);
         this.bottomBar.addWidgets(BottomBarArea.Right, this.shareButton);
         this.bottomBar.addWidgets(BottomBarArea.Right, this.fullscreenButton);
@@ -2910,6 +3138,12 @@ export class UI {
             const cameraControllerClass = this.viewer.cameraController.constructor as CameraControllerClass;
             this.viewerSettings.cameraControllerSelected(cameraControllerClass);
             this.viewerSettings.setupFromCamera(this.viewer.cameraController, this.viewer.camera);
+            this.walkButton.setWalking(this.viewer.cameraController instanceof WalkCameraController);
+            void refreshSavedSpawnPoints().then(() => {
+                this.walkButton.setApproved(getSavedSpawnPoint(this.getSceneSpawnId() ?? '') !== null);
+            }).catch((error: unknown) => {
+                console.error('Failed to load saved spawn points:', error);
+            });
         }
 
         if (this.viewer.scene !== null && this.viewer.scene.textureHolder !== undefined)
@@ -2919,6 +3153,34 @@ export class UI {
 
         if (this.viewer.scene !== null && this.studioModeEnabled)
             this.studioPanel.onSceneChange();
+    }
+
+    public getSceneSpawnId(): string | null {
+        const sceneId = location.hash.split(';', 1)[0].replace(/^#/, '');
+        return sceneId.length > 0 ? sceneId : null;
+    }
+
+    public applyStoredSpawn(): boolean {
+        const sceneId = this.getSceneSpawnId();
+        if (sceneId === null)
+            return false;
+        const matrix = getSavedSpawnPoint(sceneId);
+        if (matrix === null)
+            return false;
+
+        if (matrix.length !== 16 || !matrix.every(Number.isFinite)) {
+            console.warn(`Invalid saved spawn matrix for ${sceneId}.`);
+            return false;
+        }
+        mat4.set(
+            this.viewer.camera.worldMatrix,
+            matrix[0], matrix[1], matrix[2], matrix[3],
+            matrix[4], matrix[5], matrix[6], matrix[7],
+            matrix[8], matrix[9], matrix[10], matrix[11],
+            matrix[12], matrix[13], matrix[14], matrix[15],
+        );
+        this.viewer.camera.worldMatrixUpdated();
+        return true;
     }
 
     private setPanels(panels: Panel[]): void {

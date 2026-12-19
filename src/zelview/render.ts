@@ -352,6 +352,10 @@ export class RootMeshRenderer {
         this.rootNodeRenderer = this.buildGeoNodeRenderer(device, cache, geo);
     }
 
+    public getMeshData(): MeshData {
+        return this.geometryData;
+    }
+
     private buildGeoNodeRenderer(device: GfxDevice, cache: GfxRenderCache, node: Mesh): MeshRenderer {
         const geoNodeRenderer = new MeshRenderer();
 

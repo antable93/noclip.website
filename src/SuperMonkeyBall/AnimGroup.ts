@@ -86,6 +86,7 @@ export class AnimGroup {
                 if (anim.posXKeyframes.length !== 0) {
                     this.translation[0] = interpolateKeyframes(this.loopedTimeSeconds, anim.posXKeyframes);
                 }
+
                 if (anim.posYKeyframes.length !== 0) {
                     this.translation[1] = interpolateKeyframes(this.loopedTimeSeconds, anim.posYKeyframes);
                 }
@@ -119,6 +120,10 @@ export class AnimGroup {
         for (let i = 0; i < this.bumpers.length; i++) {
             this.bumpers[i].update(state);
         }
+    }
+
+    public getWorldFromAg(): mat4 {
+        return this.worldFromAg;
     }
 
     private drawBlurBridgeAccordion(state: WorldState, ctx: RenderContext): void {

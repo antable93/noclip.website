@@ -12,6 +12,8 @@ import { SceneContext } from "../SceneBase.js";
 import { parseBLIGHT, EggLightManager } from "../rres/Egg.js";
 import { ResourceSystem } from "./ResouceSystem.js";
 import { PMP, PMPObject } from "./PMP.js";
+import { StaticCameraCollision } from "../Camera.js";
+import * as GX from "../gx/gx_enum.js";
 
 const scratchVec3 = vec3.create();
 class WS2_Renderer extends BasicGXRendererHelper {
@@ -22,6 +24,8 @@ class WS2_Renderer extends BasicGXRendererHelper {
     public pmpObjects: PMPObject[] = [];
     public debugObjects = false;
     public eggLightManager: EggLightManager;
+    private cameraCollision = new StaticCameraCollision();
+    private collisionModels = new WeakSet<MDL0ModelInstance>();
 
     constructor(device: GfxDevice, private resourceSystem: ResourceSystem) {
         super(device);
@@ -44,6 +48,31 @@ class WS2_Renderer extends BasicGXRendererHelper {
         instance.bindLightSetting(this.eggLightManager.lightSetting);
         this.modelInstances.push(instance);
         return instance;
+    }
+
+    private addModelCollision(model: MDL0ModelInstance): void {
+        if (this.collisionModels.has(model) || model.isSkybox || !model.visible)
+            return;
+        this.collisionModels.add(model);
+        for (const shape of model.mdl0Model.mdl0.shapes) {
+            const data = shape.loadedVertexData;
+            this.cameraCollision.addMesh(
+                new Float32Array(data.vertexBuffers[0]),
+                data.totalVertexCount,
+                new Uint16Array(data.indexData),
+                {
+                    positionStride: shape.loadedVertexLayout.vertexBufferStrides[0] / 4,
+                    positionOffset: shape.loadedVertexLayout.vertexAttributeOffsets[GX.Attr.POS] / 4,
+                    modelMatrix: model.modelMatrix,
+                },
+            );
+        }
+    }
+
+    public getCameraCollision(): StaticCameraCollision {
+        for (const model of this.modelInstances)
+            this.addModelCollision(model);
+        return this.cameraCollision;
     }
 
     protected prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {

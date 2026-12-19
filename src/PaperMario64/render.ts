@@ -21,6 +21,7 @@ import * as Viewer from '../viewer.js';
 import { RSPOutput, Vertex } from "./f3dex2.js";
 import { ModelTreeGroup, ModelTreeLeaf, ModelTreeNode, PropertyType } from "./map_shape.js";
 import * as Tex from './tex.js';
+import { StaticCameraCollision } from '../Camera.js';
 
 class PaperMario64Program extends DeviceProgram {
     public static a_Position = 0;
@@ -179,6 +180,7 @@ function makeVertexBufferData(v: Vertex[]): ArrayBufferLike {
 }
 
 export class N64Data {
+    public vertexBufferData: ArrayBufferLike;
     public vertexBuffer: GfxBuffer;
     public indexBuffer: GfxBuffer;
     public inputLayout: GfxInputLayout;
@@ -186,8 +188,8 @@ export class N64Data {
     public indexBufferDescriptor: GfxIndexBufferDescriptor;
 
     constructor(device: GfxDevice, cache: GfxRenderCache, public rspOutput: RSPOutput) {
-        const vertexBufferData = makeVertexBufferData(this.rspOutput.vertices);
-        this.vertexBuffer = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, vertexBufferData);
+        this.vertexBufferData = makeVertexBufferData(this.rspOutput.vertices);
+        this.vertexBuffer = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, this.vertexBufferData);
         assert(this.rspOutput.vertices.length <= 0xFFFF);
         const indexBufferData = new Uint16Array(this.rspOutput.indices);
         this.indexBuffer = createBufferFromData(device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, indexBufferData.buffer);
@@ -588,6 +590,14 @@ class ModelTreeLeafInstance {
     public destroy(device: GfxDevice): void {
         this.n64Data.destroy(device);
     }
+
+    public addToCameraCollision(dst: StaticCameraCollision, parentMatrix: mat4): void {
+        mat4.mul(scratchMatrix, parentMatrix, this.modelMatrix);
+        dst.addMesh(new Float32Array(this.n64Data.vertexBufferData), this.n64Data.rspOutput.vertices.length, this.n64Data.rspOutput.indices, {
+            positionStride: 10,
+            modelMatrix: scratchMatrix,
+        });
+    }
 }
 
 class ModelTreeGroupInstance {
@@ -638,6 +648,12 @@ class ModelTreeGroupInstance {
     public destroy(device: GfxDevice): void {
         for (let i = 0; i < this.children.length; i++)
             this.children[i].destroy(device);
+    }
+
+    public addToCameraCollision(dst: StaticCameraCollision, parentMatrix: mat4): void {
+        mat4.mul(this.worldMatrix, parentMatrix, this.modelMatrix);
+        for (let i = 0; i < this.children.length; i++)
+            this.children[i].addToCameraCollision(dst, this.worldMatrix);
     }
 }
 
@@ -720,5 +736,9 @@ export class PaperMario64ModelTreeRenderer {
 
     public destroy(device: GfxDevice): void {
         this.modelTreeRootInstance.destroy(device);
+    }
+
+    public addToCameraCollision(dst: StaticCameraCollision): void {
+        this.modelTreeRootInstance.addToCameraCollision(dst, this.modelMatrix);
     }
 }

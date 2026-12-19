@@ -8,7 +8,7 @@ import { DeviceProgram } from "../Program.js";
 import { fillMatrix4x3, fillMatrix4x4, fillVec4 } from '../gfx/helpers/UniformBufferHelpers.js';
 import { GfxBindingLayoutDescriptor, GfxBlendFactor, GfxBlendMode, GfxBuffer, GfxBufferUsage, GfxCompareMode, GfxCullMode, GfxDevice, GfxFormat, GfxInputLayout, GfxMipFilterMode, GfxRenderPass, GfxSampler, GfxTexFilterMode, GfxTexture, GfxTextureDimension, GfxVertexAttributeDescriptor, GfxVertexBufferFrequency, GfxWrapMode, GfxProgram, GfxMegaStateDescriptor, GfxInputLayoutBufferDescriptor, makeTextureDescriptor2D, GfxVertexBufferDescriptor, GfxIndexBufferDescriptor, GfxBufferFrequencyHint } from '../gfx/platform/GfxPlatform.js';
 import { createBufferFromData } from '../gfx/helpers/BufferHelpers.js';
-import { mat4, vec2, vec4 } from 'gl-matrix';
+import { mat4, ReadonlyVec3, vec2, vec4 } from 'gl-matrix';
 import { FakeTextureHolder, TextureHolder, TextureMapping } from '../TextureHolder.js';
 import { nArray, assertExists } from '../util.js';
 import { GfxRenderInstList, GfxRenderInstManager } from '../gfx/render/GfxRenderInstManager.js';
@@ -18,6 +18,7 @@ import { GfxrAttachmentSlot } from '../gfx/render/GfxRenderGraph.js';
 import { GfxRenderHelper } from '../gfx/render/GfxRenderHelper.js';
 import { GfxRenderCache } from '../gfx/render/GfxRenderCache.js';
 import { GfxShaderLibrary } from '../gfx/helpers/GfxShaderLibrary.js';
+import { CameraCollision, StaticCameraCollision } from '../Camera.js';
 
 class KingdomHeartsProgram extends DeviceProgram {
     public static a_Position = 0;
@@ -151,6 +152,7 @@ export class MapData {
     public layers: Layer[] = [];
     public mapDrawCalls: DrawCall[] = [];
     public skyboxDrawCalls: DrawCall[] = [];
+    public cameraCollision = new StaticCameraCollision();
 
     private vertices = 0;
     private indices = 0;
@@ -279,6 +281,18 @@ export class MapData {
 
         this.vertexBuffer = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, vBuf.buffer);
         this.indexBuffer = createBufferFromData(device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, iBuf.buffer);
+        const worldTransform = mat4.create();
+        mat4.rotateZ(worldTransform, worldTransform, Math.PI);
+        for (let i = 0; i < this.mapDrawCalls.length; i++) {
+            const drawCall = this.mapDrawCalls[i];
+            if (drawCall.layer !== null && drawCall.layer.visible)
+                this.cameraCollision.addMesh(vBuf, this.vertices, iBuf, {
+                    positionStride: 21,
+                    modelMatrix: worldTransform,
+                    indexOffset: drawCall.firstIndex,
+                    indexCount: drawCall.indexCount,
+                });
+        }
 
         const vertexAttributeDescriptors: GfxVertexAttributeDescriptor[] = [
             { location: KingdomHeartsProgram.a_Position, bufferIndex: 0, format: GfxFormat.F32_RGB, bufferByteOffset: 0*0x04, },
@@ -593,7 +607,7 @@ export class SceneRenderer {
     }
 }
 
-export class KingdomHeartsRenderer implements Viewer.SceneGfx {
+export class KingdomHeartsRenderer implements Viewer.SceneGfx, CameraCollision {
     private renderHelper: GfxRenderHelper;
     private renderInstListSky = new GfxRenderInstList();
     private renderInstListMain = new GfxRenderInstList();
@@ -635,6 +649,14 @@ export class KingdomHeartsRenderer implements Viewer.SceneGfx {
 
         return [renderHacksPanel, layersPanel];
     }
+
+    public getCameraCollision(): CameraCollision {
+        return this;
+    }
+
+    public lineCheck = (p0: ReadonlyVec3, p1: ReadonlyVec3): boolean => {
+        return this.mapData.cameraCollision.lineCheck(p0, p1);
+    };
 
     protected prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {
         this.renderHelper.pushTemplateRenderInst();

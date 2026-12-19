@@ -11,10 +11,10 @@ import { GroupLayerPanel } from './ui.js';
 import { assert, assertExists } from '../util.js';
 import { GfxDevice } from '../gfx/platform/GfxPlatform.js';
 import { makeBackbufferDescSimple, opaqueBlackFullClearRenderPassDescriptor } from '../gfx/helpers/RenderGraphHelpers.js';
-import { mat4 } from 'gl-matrix';
+import { mat4, ReadonlyVec3, vec3 } from 'gl-matrix';
 import { fillSceneParamsDataOnTemplate, GXRenderHelperGfx, GXTextureHolder } from '../gx/gx_render.js';
 import { SceneContext } from '../SceneBase.js';
-import { CameraController } from '../Camera.js';
+import { CameraCollision, CameraController } from '../Camera.js';
 import BitMap, { bitMapDeserialize, bitMapGetSerializedByteLength, bitMapSerialize } from '../BitMap.js';
 import { CMDL } from './cmdl.js';
 import { colorNewCopy, OpaqueBlack } from '../Color.js';
@@ -26,6 +26,8 @@ import { GeneratorMaterialHelpers } from './particles/base_generator.js';
 import { GfxRenderCache } from '../gfx/render/GfxRenderCache.js';
 import { TXTR } from './txtr.js';
 import ArrayBufferSlice from '../ArrayBufferSlice.js';
+import { areaCollisionLineCheck } from './collision.js';
+import { primeSpaceFromNoclipSpace } from './render.js';
 
 function layerVisibilitySyncToBitMap(layers: UI.Layer[], b: BitMap): void {
     for (let i = 0; i < layers.length; i++)
@@ -38,7 +40,7 @@ function layerVisibilitySyncFromBitMap(layers: UI.Layer[], b: BitMap): void {
         layers[i].setVisible(b.getBit(i));
 }
 
-export class RetroSceneRenderer implements Viewer.SceneGfx {
+export class RetroSceneRenderer implements Viewer.SceneGfx, CameraCollision {
     public renderHelper: GXRenderHelperGfx;
     private renderInstListSky = new GfxRenderInstList();
     private renderInstListMain = new GfxRenderInstList();
@@ -69,6 +71,31 @@ export class RetroSceneRenderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(0.01);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this;
+    }
+
+    private collisionStart = vec3.create();
+    private collisionEnd = vec3.create();
+    private collisionDirection = vec3.create();
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        vec3.transformMat4(this.collisionStart, p0, primeSpaceFromNoclipSpace);
+        vec3.transformMat4(this.collisionEnd, p1, primeSpaceFromNoclipSpace);
+        vec3.sub(this.collisionDirection, this.collisionEnd, this.collisionStart);
+
+        for (let i = 0; i < this.areaRenderers.length; i++) {
+            const areaRenderer = this.areaRenderers[i];
+            if (!areaRenderer.visible || areaRenderer.mrea.collision === null)
+                continue;
+
+            if (areaCollisionLineCheck(this.collisionStart, this.collisionDirection, areaRenderer.mrea.collision))
+                return true;
+        }
+
+        return false;
     }
 
     private prepareToRender(viewerInput: Viewer.ViewerRenderInput): void {

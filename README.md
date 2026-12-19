@@ -45,7 +45,7 @@ Key | Description
 -|-
 `Z` | Show/hide all UI
 `T` | Open "Games" list
-`W`/`A`/`S`/`D` or Arrow Keys | Move camera
+`W`/`A`/`S`/`D` or Arrow Keys | Move camera (`W`/`A`/`S`/`D` only in Walk mode)
 Hold `Shift` | Make camera move faster
 Hold `\` | Make camera move slower
 `E` or `Page Up` or `Space` | Move camera up
@@ -55,6 +55,9 @@ Hold `\` | Make camera move slower
 `O` | Rotate camera clockwise
 `U` | Rotate camera counterclockwise
 `X` | in WASD camera mode; enables "Hover Mode", locking changes to the y axis to the "Move camera up/down" controls
+`Walk / Teleport to Level` | Teleport the camera onto the level and enable collision-aware walking
+Arrow Keys | Look around while in Walk mode
+`Space` | Jump while in Walk mode
 `1`/`2`/`3`/`4`/`5`/`6`/`7`/`8`/`9` | Load savestate
 `Shift`+`1`/`2`/`3`/`4`/`5`/`6`/`7`/`8`/`9` | Save savestate
 `Numpad 3` | Export save states

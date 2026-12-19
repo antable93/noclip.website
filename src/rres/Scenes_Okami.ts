@@ -13,7 +13,7 @@ import { GXRenderHelperGfx, fillSceneParamsDataOnTemplate } from "../gx/gx_rende
 import AnimationController from "../AnimationController.js";
 import { GXMaterialHacks } from "../gx/gx_material.js";
 import { computeModelMatrixSRT } from "../MathHelpers.js";
-import { CameraController, Camera } from "../Camera.js";
+import { CameraController, Camera, StaticCameraCollision } from "../Camera.js";
 import { makeBackbufferDescSimple, standardFullClearRenderPassDescriptor } from "../gfx/helpers/RenderGraphHelpers.js";
 import { SceneContext } from "../SceneBase.js";
 import { GfxrAttachmentSlot } from "../gfx/render/GfxRenderGraph.js";
@@ -167,6 +167,45 @@ class MapPartInstance {
         this.modelInstance.prepareToRender(device, renderHelper.renderInstManager, viewerInput);
     }
 
+    public addCameraCollision(dst: StaticCameraCollision): void {
+        if (!this.visible || !!(this.scrMapEntry.flags_08 & 0x80))
+            return;
+
+        for (const shape of this.modelInstance.mdl0Model.mdl0.shapes) {
+            if (shape.mtxIdx < 0)
+                continue;
+            const data = shape.loadedVertexData;
+            const positions = new Float32Array(data.vertexBuffers[0]);
+            const originalIndices = new Uint16Array(data.indexData);
+            const vertexBase = data.vertexId - data.totalVertexCount;
+            const indices = new Uint16Array(originalIndices.length);
+            for (let i = 0; i < indices.length; i++)
+                indices[i] = originalIndices[i] - vertexBase;
+
+            const node = this.modelInstance.mdl0Model.mdl0.nodes.find((candidate) => candidate.mtxId === shape.mtxIdx);
+            const shapeMatrix = mat4.clone(this.modelInstance.modelMatrix);
+            if (node !== undefined) {
+                const chain: mat4[] = [];
+                let current = node;
+                while (true) {
+                    chain.push(current.modelMatrix);
+                    const parent = this.modelInstance.mdl0Model.mdl0.nodes.find((candidate) => candidate.id === current.parentNodeId);
+                    if (parent === undefined)
+                        break;
+                    current = parent;
+                }
+                for (let i = chain.length - 1; i >= 0; i--)
+                    mat4.mul(shapeMatrix, shapeMatrix, chain[i]);
+            }
+
+            dst.addMesh(positions, data.totalVertexCount, indices, {
+                positionStride: shape.loadedVertexLayout.vertexBufferStrides[0] / 4,
+                positionOffset: shape.loadedVertexLayout.vertexAttributeOffsets[GX.Attr.POS] / 4,
+                modelMatrix: shapeMatrix,
+            });
+        }
+    }
+
     public destroy(device: GfxDevice): void {
     }
 }
@@ -301,6 +340,7 @@ export class OkamiRenderer implements Viewer.SceneGfx {
     public textureHolder = new RRESTextureHolder();
     public renderHelper: GXRenderHelperGfx;
     private renderInstListMain = new GfxRenderInstList();
+    private cameraCollision: StaticCameraCollision | null = null;
 
     constructor(device: GfxDevice) {
         this.renderHelper = new GXRenderHelperGfx(device);
@@ -308,6 +348,15 @@ export class OkamiRenderer implements Viewer.SceneGfx {
     
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(8/60);
+    }
+
+    public getCameraCollision(): StaticCameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            for (const mapPart of this.mapPartInstances)
+                mapPart.addCameraCollision(this.cameraCollision);
+        }
+        return this.cameraCollision;
     }
 
     protected prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {

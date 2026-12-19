@@ -376,6 +376,8 @@ export class GTA3SceneDesc implements SceneDesc {
             const meshMap = areas.get(key)!;
             if (!meshMap.has(params)) meshMap.set(params, []);
             const mesh = new MeshInstance(model, item);
+            if (!params.water)
+                renderer.addCollisionMesh(mesh);
             meshMap.get(params)!.push(mesh);
         }
 

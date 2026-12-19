@@ -9,11 +9,11 @@ import { GfxrAttachmentSlot } from "../gfx/render/GfxRenderGraph.js";
 import { fillMatrix4x4, fillVec3v } from "../gfx/helpers/UniformBufferHelpers.js";
 import { mat4, vec3 } from "gl-matrix";
 import { drawWorldSpaceLine, drawWorldSpacePoint, drawWorldSpaceText, getDebugOverlayCanvas2D } from "../DebugJunk.js";
-import { CameraController } from "../Camera.js";
+import { CameraCollision, CameraController, StaticCameraCollision } from "../Camera.js";
 
 import * as BIN from "./bin.js";
 import * as SCRIPT from "./script.js";
-import { TextureData, ModelData, AnyGFXData, QuadListData, renderWorldMesh, TextureAnimator, WaterMeshData, TerrainMeshData, RenderGlobals, renderSprite } from "./render.js";
+import { TextureData, ModelData, SimpleMeshData, AnyGFXData, QuadListData, renderWorldMesh, TextureAnimator, WaterMeshData, TerrainMeshData, RenderGlobals, renderSprite } from "./render.js";
 import * as UI from "../ui.js";
 import { getMatrixAxisX, getMatrixAxisZ, Mat4Identity } from "../MathHelpers.js";
 import { IS_DEVELOPMENT } from "../BuildVersion.js";
@@ -31,7 +31,7 @@ interface BasicMesh {
 
 const scr = nArray(2, () => vec3.create());
 const scrMatrix = mat4.create();
-class WarpedRenderer implements SceneGfx {
+class WarpedRenderer implements SceneGfx, CameraCollision {
     public textureHolder: FakeTextureHolder;
 
     public textureData: TextureData[] = [];
@@ -44,6 +44,7 @@ class WarpedRenderer implements SceneGfx {
     public terrainMesh: TerrainMeshData | null = null;
     private drawDebug = 0;
     private wireframe = false;
+    private collision = new StaticCameraCollision();
 
     public state: SCRIPT.GameState;
     public globals: RenderGlobals;
@@ -56,6 +57,21 @@ class WarpedRenderer implements SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(.1);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this;
+    }
+
+    public lineCheck(p0: vec3, p1: vec3): boolean {
+        return this.collision.lineCheck(p0, p1);
+    }
+
+    public addWorldCollision(data: SimpleMeshData, pos: vec3): void {
+        const matrix = mat4.fromTranslation(mat4.create(), pos);
+        const mesh = data.mesh;
+        this.collision.addMesh(mesh.vertexData, mesh.vertexData.length / 8,
+            mesh.indexData, { positionOffset: 5, positionStride: 8, modelMatrix: matrix });
     }
 
     public createPanels(): UI.Panel[] {
@@ -274,6 +290,8 @@ class CrashWarpedScene implements SceneDesc {
             const data = ModelData.fromWGEO(device, cache, this.index, wgeo, renderer.textureData);
             renderer.modelData.push(data);
             renderer.worldParts.push({ data, pos: wgeo.origin, isSkybox: wgeo.isSkybox, visible: true });
+            if (!wgeo.isSkybox)
+                renderer.addWorldCollision(data, wgeo.origin);
         }
 
         for (let val of parsed.zdats.values())

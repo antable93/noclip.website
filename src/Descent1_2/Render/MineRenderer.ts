@@ -1,4 +1,5 @@
 import { mat2, ReadonlyMat2, vec2, vec3 } from "gl-matrix";
+import { StaticCameraCollision } from "../../Camera.js";
 import { createBufferFromData } from "../../gfx/helpers/BufferHelpers.js";
 import { GfxShaderLibrary } from "../../gfx/helpers/GfxShaderLibrary.js";
 import {
@@ -359,6 +360,7 @@ export class DescentMineRenderer {
     public mineMesh: MineMesh;
     private segmentSideVertexOffsets: Map<number, number>;
     private meshVertices: Float32Array;
+    public cameraCollision = new StaticCameraCollision();
 
     constructor(
         private device: GfxDevice,
@@ -373,6 +375,12 @@ export class DescentMineRenderer {
         this.mineMesh = buildMineMesh(level, this.textureList, assetCache);
         const { vertices, indices, calls, segmentSideVertexOffsets } =
             this.mineMesh;
+        this.cameraCollision.addMesh(
+            vertices,
+            vertices.length / 10,
+            indices,
+            { positionStride: 10 },
+        );
         this.segmentSideVertexOffsets = segmentSideVertexOffsets;
         this.meshVertices = vertices;
         this.vertexBuffer = createBufferFromData(

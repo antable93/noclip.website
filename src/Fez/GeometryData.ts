@@ -15,6 +15,8 @@ export class GeometryData {
     public vertexBufferDescriptors: GfxVertexBufferDescriptor[];
     public indexBufferDescriptor: GfxIndexBufferDescriptor;
     public bbox = new AABB();
+    public collisionPositions: Float32Array;
+    public collisionIndices: Uint32Array;
 
     constructor(device: GfxDevice, cache: GfxRenderCache, geometry: Fez_ShaderInstancedIndexedPrimitives<Fez_VertexPositionNormalTextureInstance>) {
         this.indexCount = geometry.indices.length;
@@ -27,10 +29,12 @@ export class GeometryData {
         this.bbox.setFromPoints(positions);
 
         const posF32A = flat(positions as Float32Array[]);
+        this.collisionPositions = posF32A;
         const normalF32A = flat(normals as Float32Array[]);
         const texcoordF32A = flat(texcoords as Float32Array[]);
 
         const indices = Uint32Array.from(geometry.indices);
+        this.collisionIndices = indices;
         this.indexCount = indices.length;
         this.positionBuffer = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, posF32A.buffer);
         this.normalBuffer = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, normalF32A.buffer);

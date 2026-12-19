@@ -465,7 +465,8 @@ export class UnityMeshData {
     public submeshes: UnitySubMesh[];
     public indexBufferStride: number;
 
-    constructor(public inputLayout: GfxInputLayout, public vertexBuffers: GfxVertexBufferDescriptor[], public indexBuffer: GfxIndexBufferDescriptor, bbox: UnityAABB, submeshes: UnitySubMesh[], public indexBufferFormat: GfxFormat) {
+    constructor(public name: string, public inputLayout: GfxInputLayout, public vertexBuffers: GfxVertexBufferDescriptor[], public indexBuffer: GfxIndexBufferDescriptor, bbox: UnityAABB, submeshes: UnitySubMesh[], public indexBufferFormat: GfxFormat,
+        public cpuPositions: Float32Array | null, public cpuIndices: Uint16Array | Uint32Array | null, public cpuUnsupportedReason: string | null) {
         const center = vec3.fromValues(bbox.center.x, bbox.center.y, bbox.center.z);
         const extent = vec3.fromValues(bbox.extent.x, bbox.extent.y, bbox.extent.z);
         this.bbox.setFromCenterAndHalfExtents(center, extent);
@@ -497,7 +498,9 @@ function loadCompressedMesh(device: GfxDevice, mesh: UnityMesh): UnityMeshData {
     const indexData = createBufferFromData(device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, indices.buffer);
     const vertexBuffers = coalesceBuffer(device, GfxBufferUsage.Vertex, [new ArrayBufferSlice(vertices.buffer), new ArrayBufferSlice(normals.buffer)]);
     const indexBuffer = { buffer: indexData };
-    return new UnityMeshData(layout, vertexBuffers, indexBuffer, mesh.local_aabb, mesh.submeshes, indexBufferFormat);
+    const cpuPositions = new Float32Array(vertices);
+    const cpuIndices = Uint32Array.from(indices);
+    return new UnityMeshData(mesh.name, layout, vertexBuffers, indexBuffer, mesh.local_aabb, mesh.submeshes, indexBufferFormat, cpuPositions, cpuIndices, null);
 }
 
 function vertexFormatToGfxFormatBase(vertexFormat: UnityVertexFormat): GfxFormat {
@@ -541,13 +544,116 @@ function channelInfoToVertexAttributeDescriptor(location: number, channelInfo: U
     return { location: location, bufferIndex: stream, bufferByteOffset: offset, format: gfxFormat };
 }
 
+function float16ToFloat32(value: number): number {
+    const sign = value & 0x8000;
+    const exponent = (value >>> 10) & 0x1F;
+    const mantissa = value & 0x03FF;
+    if (exponent === 0)
+        return (sign ? -1 : 1) * Math.pow(2, -14) * (mantissa / 1024);
+    if (exponent === 0x1F)
+        return mantissa === 0 ? (sign ? -Infinity : Infinity) : NaN;
+    return (sign ? -1 : 1) * Math.pow(2, exponent - 15) * (1 + mantissa / 1024);
+}
+
+function unpackUnityPositions(mesh: UnityMesh): { positions: Float32Array | null, reason: string | null } {
+    const channels = mesh.get_channels();
+    const positionChannel = channels[UnityChannel.Vertex];
+    if (positionChannel === undefined || positionChannel.dimension < 3)
+        return { positions: null, reason: 'position channel is missing or has fewer than three components' };
+
+    const streams = mesh.get_streams();
+    const stream = streams[positionChannel.stream];
+    if (stream === undefined || stream.stride === 0)
+        return { positions: null, reason: 'position vertex stream is missing' };
+
+    const data = mesh.get_vertex_data();
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const vertexCount = (mesh.vertex_data as { vertex_count: number }).vertex_count;
+    const positions = new Float32Array(vertexCount * 3);
+
+    for (let i = 0; i < vertexCount; i++) {
+        const vertexOffset = stream.offset + i * stream.stride + positionChannel.offset;
+        for (let component = 0; component < 3; component++) {
+            const offset = vertexOffset + component * getVertexFormatByteSize(positionChannel.format);
+            let value: number;
+            switch (positionChannel.format) {
+                case rust.UnityVertexFormat.Float:
+                    value = view.getFloat32(offset, true);
+                    break;
+                case rust.UnityVertexFormat.Float16:
+                    value = float16ToFloat32(view.getUint16(offset, true));
+                    break;
+                case rust.UnityVertexFormat.UInt16:
+                    value = view.getUint16(offset, true);
+                    break;
+                case rust.UnityVertexFormat.SInt16:
+                    value = view.getInt16(offset, true);
+                    break;
+                case rust.UnityVertexFormat.UNorm16:
+                    value = view.getUint16(offset, true) / 0xFFFF;
+                    break;
+                case rust.UnityVertexFormat.SNorm16:
+                    value = Math.max(view.getInt16(offset, true) / 0x7FFF, -1);
+                    break;
+                case rust.UnityVertexFormat.UInt32:
+                    value = view.getUint32(offset, true);
+                    break;
+                case rust.UnityVertexFormat.SInt32:
+                    value = view.getInt32(offset, true);
+                    break;
+                case rust.UnityVertexFormat.UInt8:
+                    value = view.getUint8(offset);
+                    break;
+                case rust.UnityVertexFormat.SInt8:
+                    value = view.getInt8(offset);
+                    break;
+                case rust.UnityVertexFormat.UNorm8:
+                    value = view.getUint8(offset) / 0xFF;
+                    break;
+                case rust.UnityVertexFormat.SNorm8:
+                    value = Math.max(view.getInt8(offset) / 0x7F, -1);
+                    break;
+                default:
+                    return { positions: null, reason: `unsupported position format ${positionChannel.format}` };
+            }
+            positions[i * 3 + component] = value;
+        }
+    }
+
+    return { positions, reason: null };
+}
+
+function getVertexFormatByteSize(format: UnityVertexFormat): number {
+    switch (format) {
+        case rust.UnityVertexFormat.Float:
+        case rust.UnityVertexFormat.UInt32:
+        case rust.UnityVertexFormat.SInt32:
+            return 4;
+        case rust.UnityVertexFormat.Float16:
+        case rust.UnityVertexFormat.UNorm16:
+        case rust.UnityVertexFormat.SNorm16:
+        case rust.UnityVertexFormat.UInt16:
+        case rust.UnityVertexFormat.SInt16:
+            return 2;
+        case rust.UnityVertexFormat.UNorm8:
+        case rust.UnityVertexFormat.SNorm8:
+        case rust.UnityVertexFormat.UInt8:
+        case rust.UnityVertexFormat.SInt8:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 function loadMesh(device: GfxDevice, mesh: UnityMesh): UnityMeshData {
     const vertexAttributeDescriptors: GfxVertexAttributeDescriptor[] = [];
     const layoutBufferDescriptors: GfxInputLayoutBufferDescriptor[] = [];
     const stateBufferDescriptors: GfxVertexBufferDescriptor[] = [];
 
-    const vertData = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, mesh.get_vertex_data().buffer);
-    const indexData = createBufferFromData(device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, mesh.get_index_data().buffer);
+    const vertexData = mesh.get_vertex_data();
+    const indexDataCPU = mesh.get_index_data();
+    const vertData = createBufferFromData(device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, vertexData.buffer);
+    const indexData = createBufferFromData(device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, indexDataCPU.buffer);
 
     const channels = mesh.get_channels();
     for (let i = 0; i < channels.length; i++) {
@@ -568,7 +674,14 @@ function loadMesh(device: GfxDevice, mesh: UnityMesh): UnityMeshData {
     const indexBufferFormat = (mesh.index_format === rust.UnityIndexFormat.UInt32) ? GfxFormat.U32_R : GfxFormat.U16_R;
     const layout = device.createInputLayout({ vertexAttributeDescriptors, vertexBufferDescriptors: layoutBufferDescriptors, indexBufferFormat });
     const indexBuffer = { buffer: indexData };
-    return new UnityMeshData(layout, stateBufferDescriptors, indexBuffer, mesh.local_aabb, mesh.submeshes, indexBufferFormat);
+    const unpacked = unpackUnityPositions(mesh);
+    const indexView = new DataView(indexDataCPU.buffer, indexDataCPU.byteOffset, indexDataCPU.byteLength);
+    const cpuIndices = indexBufferFormat === GfxFormat.U32_R ?
+        new Uint32Array(indexDataCPU.byteLength / 4) :
+        new Uint16Array(indexDataCPU.byteLength / 2);
+    for (let i = 0; i < cpuIndices.length; i++)
+        cpuIndices[i] = indexBufferFormat === GfxFormat.U32_R ? indexView.getUint32(i * 4, true) : indexView.getUint16(i * 2, true);
+    return new UnityMeshData(mesh.name, layout, stateBufferDescriptors, indexBuffer, mesh.local_aabb, mesh.submeshes, indexBufferFormat, unpacked.positions, cpuIndices, unpacked.reason);
 }
 
 function translateTextureFormat(fmt: UnityTextureFormat, colorSpace: UnityTextureColorSpace): GfxFormat {

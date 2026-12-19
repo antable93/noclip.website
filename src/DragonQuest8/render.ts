@@ -16,6 +16,7 @@ import { GfxRenderCache } from '../gfx/render/GfxRenderCache.js';
 import { GfxRenderInst, GfxRenderInstManager, GfxRendererLayer, makeSortKey, setSortKeyDepth, setSortKeyLayer } from '../gfx/render/GfxRenderInstManager.js';
 import { assert, assertExists, fallbackUndefined, nArray } from '../util.js';
 import * as Viewer from '../viewer.js';
+import { StaticCameraCollision } from "../Camera.js";
 import * as CHR from './chr.js';
 import * as IMG from './img.js';
 import * as MAP from './map.js';
@@ -437,6 +438,26 @@ export class MDSInstance {
         }
     }
 
+    public addCameraCollision(dst: StaticCameraCollision): void {
+        if (!this.bIsVisible || this.bIsSkybox)
+            return;
+        for (let i = 0; i < this.mdtSubmeshInstances.length; i++) {
+            const submeshInstance = this.mdtSubmeshInstances[i];
+            if (!submeshInstance.bIsVisible || submeshInstance.bNeverVisible)
+                continue;
+            const mdt = this.mdsData.mdtData[i].mdt;
+            if (mdt.jointPerVertCount !== 0)
+                continue;
+            const stride = 12;
+            const transform = this.jointMatrices[submeshInstance.rigidJointId];
+            for (const submesh of mdt.submeshes)
+                dst.addMesh(mdt.vertexData, mdt.vertexData.length / stride, submesh.indexData, {
+                    positionStride: stride,
+                    modelMatrix: transform,
+                });
+        }
+    }
+
     private updateTextureAnims(): void {
         for (let i = 0; i < this.texAnims.length; i++) {
             if (this.texAnims[i] !== null)
@@ -683,6 +704,13 @@ export class MAPRenderer {
 
         for (let i = 0; i < this.MDSRenderers.length; i++)
             this.MDSRenderers[i].prepareToRender(renderer, renderInstManager, viewerInput);
+    }
+
+    public addCameraCollision(dst: StaticCameraCollision): void {
+        if (!this.bIsVisible)
+            return;
+        for (const model of this.MDSRenderers)
+            model.addCameraCollision(dst);
     }
 
     public destroy(device: GfxDevice): void {

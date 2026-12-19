@@ -5,7 +5,7 @@ import { projectionMatrixConvertClipSpaceNearZ } from './gfx/helpers/ProjectionH
 import { projectionMatrixReverseDepth } from './gfx/helpers/ReversedDepthHelpers.js';
 import { GfxClipSpaceNearZ, GfxPlatform, GfxViewportOrigin } from './gfx/platform/GfxPlatform.js';
 import InputManager from './InputManager.js';
-import { calcUnitSphericalCoordinates, clampRange, getMatrixAxis, getMatrixAxisX, getMatrixAxisY, lerpAngle, Mat4Identity, MathConstants, projectionMatrixForCuboid, projectionMatrixForFrustum, Vec3UnitY, Vec3Zero } from './MathHelpers.js';
+import { calcUnitSphericalCoordinates, clampRange, getMatrixAxis, getMatrixAxisX, getMatrixAxisY, lerpAngle, Mat4Identity, MathConstants, projectionMatrixForCuboid, projectionMatrixForFrustum, rayTriangleIntersect, Vec3UnitY, Vec3Zero } from './MathHelpers.js';
 import { GlobalSaveManager } from './SaveManager.js';
 import { CameraAnimationManager, InterpolationStep, StudioPanel } from './Studio.js';
 import { assert } from './util.js';
@@ -193,11 +193,263 @@ export enum CameraUpdateResult {
 export interface CameraController {
     camera: Camera;
     forceUpdate: boolean;
+    usePointerLock?: boolean;
     cameraUpdateForced(): void;
     update(inputManager: InputManager, dt: number, sceneTimeScale: number): CameraUpdateResult;
+    setCollision?(collision: CameraCollision | null): void;
     setSceneMoveSpeedMult(v: number): void;
     getKeyMoveSpeed(): number | null;
     setKeyMoveSpeed(speed: number): void;
+}
+
+export interface CameraCollision {
+    lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean;
+    getClosestSurfacePoint?(position: ReadonlyVec3, dst: vec3): boolean;
+    getFirstWalkableIntersection?(position: ReadonlyVec3, direction: ReadonlyVec3, dst: vec3): boolean;
+    getRecommendedEyeHeight?(): number;
+}
+
+interface CameraCollisionMesh {
+    positions: Float32Array;
+    indices: Uint32Array;
+    bbox: AABB;
+}
+
+export interface CameraCollisionMeshOptions {
+    positionStride?: number;
+    positionOffset?: number;
+    indexOffset?: number;
+    indexCount?: number;
+    modelMatrix?: ReadonlyMat4;
+}
+
+export class StaticCameraCollision implements CameraCollision {
+    private meshes: CameraCollisionMesh[] = [];
+    private segmentDirection = vec3.create();
+    private vertex0 = vec3.create();
+    private vertex1 = vec3.create();
+    private vertex2 = vec3.create();
+    private segmentMin = vec3.create();
+    private segmentMax = vec3.create();
+    private segmentBBox = new AABB();
+    private closestVertex0 = vec3.create();
+    private closestVertex1 = vec3.create();
+    private closestVertex2 = vec3.create();
+    private closestPoint = vec3.create();
+    private closestNormal = vec3.create();
+    private fallbackPoint = vec3.create();
+
+    public addMesh(positions: ArrayLike<number>, vertexCount: number, indices: ArrayLike<number>, options: CameraCollisionMeshOptions = {}): void {
+        const positionStride = options.positionStride ?? 3;
+        const positionOffset = options.positionOffset ?? 0;
+        const indexOffset = options.indexOffset ?? 0;
+        const indexCount = options.indexCount ?? indices.length - indexOffset;
+        if (vertexCount === 0 || indexCount === 0)
+            return;
+
+        const worldPositions = new Float32Array(vertexCount * 3);
+        for (let i = 0; i < vertexCount; i++) {
+            const src = positionOffset + i * positionStride;
+            const dst = i * 3;
+            vec3.set(this.vertex0, positions[src], positions[src + 1], positions[src + 2]);
+            if (options.modelMatrix !== undefined)
+                vec3.transformMat4(this.vertex0, this.vertex0, options.modelMatrix);
+            worldPositions[dst + 0] = this.vertex0[0];
+            worldPositions[dst + 1] = this.vertex0[1];
+            worldPositions[dst + 2] = this.vertex0[2];
+        }
+
+        const worldIndices = new Uint32Array(indexCount);
+        for (let i = 0; i < indexCount; i++)
+            worldIndices[i] = indices[indexOffset + i];
+
+        const bbox = new AABB();
+        for (let i = 0; i < indexCount; i++) {
+            const offs = worldIndices[i] * 3;
+            bbox.unionPoint(worldPositions.subarray(offs, offs + 3));
+        }
+        this.meshes.push({ positions: worldPositions, indices: worldIndices, bbox });
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        vec3.sub(this.segmentDirection, p1, p0);
+        vec3.min(this.segmentMin, p0, p1);
+        vec3.max(this.segmentMax, p0, p1);
+        this.segmentBBox.set(this.segmentMin[0], this.segmentMin[1], this.segmentMin[2],
+            this.segmentMax[0], this.segmentMax[1], this.segmentMax[2]);
+
+        for (const mesh of this.meshes) {
+            if (!AABB.intersect(this.segmentBBox, mesh.bbox))
+                continue;
+            for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+                const a = mesh.indices[i] * 3, b = mesh.indices[i + 1] * 3, c = mesh.indices[i + 2] * 3;
+                vec3.set(this.vertex0, mesh.positions[a], mesh.positions[a + 1], mesh.positions[a + 2]);
+                vec3.set(this.vertex1, mesh.positions[b], mesh.positions[b + 1], mesh.positions[b + 2]);
+                vec3.set(this.vertex2, mesh.positions[c], mesh.positions[c + 1], mesh.positions[c + 2]);
+                const t = rayTriangleIntersect(null, p0, this.segmentDirection, this.vertex0, this.vertex1, this.vertex2);
+                if (t > 0.0 && t <= 1.0)
+                    return true;
+                const tFlipped = rayTriangleIntersect(null, p0, this.segmentDirection, this.vertex0, this.vertex2, this.vertex1);
+                if (tFlipped > 0.0 && tFlipped <= 1.0)
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    public getClosestSurfacePoint(position: ReadonlyVec3, dst: vec3): boolean {
+        let closestDistanceSquared = Infinity;
+        let fallbackDistanceSquared = Infinity;
+        let foundWalkableSurface = false;
+
+        for (const mesh of this.meshes) {
+            for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+                const a = mesh.indices[i] * 3, b = mesh.indices[i + 1] * 3, c = mesh.indices[i + 2] * 3;
+                vec3.set(this.closestVertex0, mesh.positions[a], mesh.positions[a + 1], mesh.positions[a + 2]);
+                vec3.set(this.closestVertex1, mesh.positions[b], mesh.positions[b + 1], mesh.positions[b + 2]);
+                vec3.set(this.closestVertex2, mesh.positions[c], mesh.positions[c + 1], mesh.positions[c + 2]);
+                this.closestPointOnTriangle(this.closestPoint, position, this.closestVertex0, this.closestVertex1, this.closestVertex2);
+                const distanceSquared = vec3.squaredDistance(position, this.closestPoint);
+
+                if (distanceSquared < fallbackDistanceSquared) {
+                    fallbackDistanceSquared = distanceSquared;
+                    vec3.copy(this.fallbackPoint, this.closestPoint);
+                }
+
+                vec3.sub(this.vertex0, this.closestVertex1, this.closestVertex0);
+                vec3.sub(this.vertex1, this.closestVertex2, this.closestVertex0);
+                vec3.cross(this.closestNormal, this.vertex0, this.vertex1);
+                const normalLength = vec3.length(this.closestNormal);
+                if (normalLength === 0 || Math.abs(this.closestNormal[1]) < normalLength * 0.25)
+                    continue;
+
+                if (distanceSquared < closestDistanceSquared) {
+                    foundWalkableSurface = true;
+                    closestDistanceSquared = distanceSquared;
+                    vec3.copy(dst, this.closestPoint);
+                }
+            }
+        }
+
+        if (foundWalkableSurface)
+            return true;
+        if (fallbackDistanceSquared !== Infinity) {
+            vec3.copy(dst, this.fallbackPoint);
+            return true;
+        }
+        return false;
+    }
+
+    public getFirstWalkableIntersection(position: ReadonlyVec3, direction: ReadonlyVec3, dst: vec3): boolean {
+        let closestT = Infinity;
+        let nearestT = Infinity;
+        const fallback = this.fallbackPoint;
+        for (const mesh of this.meshes) {
+            for (let i = 0; i + 2 < mesh.indices.length; i += 3) {
+                const a = mesh.indices[i] * 3, b = mesh.indices[i + 1] * 3, c = mesh.indices[i + 2] * 3;
+                vec3.set(this.closestVertex0, mesh.positions[a], mesh.positions[a + 1], mesh.positions[a + 2]);
+                vec3.set(this.closestVertex1, mesh.positions[b], mesh.positions[b + 1], mesh.positions[b + 2]);
+                vec3.set(this.closestVertex2, mesh.positions[c], mesh.positions[c + 1], mesh.positions[c + 2]);
+
+                vec3.sub(this.vertex0, this.closestVertex1, this.closestVertex0);
+                vec3.sub(this.vertex1, this.closestVertex2, this.closestVertex0);
+                vec3.cross(this.closestNormal, this.vertex0, this.vertex1);
+                const normalLength = vec3.length(this.closestNormal);
+                if (normalLength === 0 || Math.abs(this.closestNormal[1]) < normalLength * 0.25)
+                    continue;
+
+                let t = rayTriangleIntersect(null, position, direction, this.closestVertex0, this.closestVertex1, this.closestVertex2);
+                if (t <= 0)
+                    t = rayTriangleIntersect(null, position, direction, this.closestVertex0, this.closestVertex2, this.closestVertex1);
+                if (t > 0 && t < closestT) {
+                    if (t < nearestT) {
+                        nearestT = t;
+                        vec3.scaleAndAdd(fallback, position, direction, t);
+                    }
+                    if (t * vec3.length(direction) > 5) {
+                        closestT = t;
+                        vec3.scaleAndAdd(dst, position, direction, t);
+                    }
+                }
+            }
+        }
+        if (closestT !== Infinity)
+            return true;
+        if (nearestT !== Infinity) {
+            vec3.copy(dst, fallback);
+            return true;
+        }
+        return false;
+    }
+
+    public getRecommendedEyeHeight(): number {
+        if (this.meshes.length === 0)
+            return 1.7;
+
+        const sceneMin = vec3.create();
+        const sceneMax = vec3.create();
+        vec3.set(sceneMin, Infinity, Infinity, Infinity);
+        vec3.set(sceneMax, -Infinity, -Infinity, -Infinity);
+        for (const mesh of this.meshes) {
+            vec3.min(sceneMin, sceneMin, mesh.bbox.min);
+            vec3.max(sceneMax, sceneMax, mesh.bbox.max);
+        }
+        return Math.max(1.7, vec3.distance(sceneMin, sceneMax) / 500);
+    }
+
+    private closestPointOnTriangle(dst: vec3, point: ReadonlyVec3, a: ReadonlyVec3, b: ReadonlyVec3, c: ReadonlyVec3): void {
+        const ab = this.segmentMin;
+        const ac = this.segmentMax;
+        vec3.sub(ab, b, a);
+        vec3.sub(ac, c, a);
+        vec3.sub(this.vertex0, point, a);
+        const d1 = vec3.dot(ab, this.vertex0);
+        const d2 = vec3.dot(ac, this.vertex0);
+        if (d1 <= 0 && d2 <= 0) {
+            vec3.copy(dst, a);
+            return;
+        }
+
+        vec3.sub(this.vertex0, point, b);
+        const d3 = vec3.dot(ab, this.vertex0);
+        const d4 = vec3.dot(ac, this.vertex0);
+        if (d3 >= 0 && d4 <= d3) {
+            vec3.copy(dst, b);
+            return;
+        }
+
+        const vc = d1 * d4 - d3 * d2;
+        if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+            vec3.scaleAndAdd(dst, a, ab, d1 / (d1 - d3));
+            return;
+        }
+
+        vec3.sub(this.vertex0, point, c);
+        const d5 = vec3.dot(ab, this.vertex0);
+        const d6 = vec3.dot(ac, this.vertex0);
+        if (d6 >= 0 && d5 <= d6) {
+            vec3.copy(dst, c);
+            return;
+        }
+
+        const vb = d5 * d2 - d1 * d6;
+        if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+            vec3.scaleAndAdd(dst, a, ac, d2 / (d2 - d6));
+            return;
+        }
+
+        const va = d3 * d6 - d5 * d4;
+        if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) {
+            vec3.sub(this.vertex0, c, b);
+            vec3.scaleAndAdd(dst, b, this.vertex0, (d4 - d3) / ((d4 - d3) + (d5 - d6)));
+            return;
+        }
+
+        const denom = 1 / (va + vb + vc);
+        vec3.copy(dst, a);
+        vec3.scaleAndAdd(dst, dst, ab, vb * denom);
+        vec3.scaleAndAdd(dst, dst, ac, vc * denom);
+    }
 }
 
 export interface CameraControllerClass {
@@ -232,6 +484,8 @@ export class FPSCameraController implements CameraController {
     public camera: Camera;
     public forceUpdate: boolean = false;
     public useWorldUp: boolean = true;
+    public usePointerLock: boolean = true;
+    protected isWalkMode: boolean = false;
     public onkeymovespeed: () => void = () => {};
 
     private linearMoveDir = vec3.create();
@@ -249,6 +503,7 @@ export class FPSCameraController implements CameraController {
 
     private mouseLookSpeed = 500;
     private isMoving = false;
+    protected collision: CameraCollision | null = null;
 
     public sceneMoveSpeedMult = 1;
 
@@ -266,6 +521,11 @@ export class FPSCameraController implements CameraController {
 
     public getKeyMoveSpeed(): number {
         return this.keyMoveSpeed;
+    }
+
+    public setCollision(collision: CameraCollision | null): void {
+        this.collision = collision;
+        this.cameraUpdateForced();
     }
 
     public update(inputManager: InputManager, dt: number): CameraUpdateResult {
@@ -293,9 +553,9 @@ export class FPSCameraController implements CameraController {
 
         const keyMoveThreshold = 0.1;
 
-        if (inputManager.isKeyDown('KeyW') || inputManager.isKeyDown('ArrowUp') || (inputManager.buttons & 3) === 3) {
+        if (inputManager.isKeyDown('KeyW') || (!this.isWalkMode && inputManager.isKeyDown('ArrowUp')) || (!this.isWalkMode && (inputManager.buttons & 3) === 3)) {
             linearMoveDir[2] = clampRange(linearMoveDir[2] - linearMoveVelocity, keyMoveSpeedCap);
-        } else if (inputManager.isKeyDown('KeyS') || inputManager.isKeyDown('ArrowDown')) {
+        } else if (inputManager.isKeyDown('KeyS') || (!this.isWalkMode && inputManager.isKeyDown('ArrowDown'))) {
             linearMoveDir[2] = clampRange(linearMoveDir[2] + linearMoveVelocity, keyMoveSpeedCap);
         } else if (Math.abs(linearMoveDir[2]) >= keyMoveThreshold) {
             linearMoveDir[2] *= this.keyMoveDrag;
@@ -304,9 +564,9 @@ export class FPSCameraController implements CameraController {
 
         linearMoveDir[2] += -inputManager.getPinchDeltaDist() * linearMoveVelocity;
 
-        if (inputManager.isKeyDown('KeyA') || inputManager.isKeyDown('ArrowLeft')) {
+        if (inputManager.isKeyDown('KeyA') || (!this.isWalkMode && inputManager.isKeyDown('ArrowLeft'))) {
             linearMoveDir[0] = clampRange(linearMoveDir[0] - linearMoveVelocity, keyMoveSpeedCap);
-        } else if (inputManager.isKeyDown('KeyD') || inputManager.isKeyDown('ArrowRight')) {
+        } else if (inputManager.isKeyDown('KeyD') || (!this.isWalkMode && inputManager.isKeyDown('ArrowRight'))) {
             linearMoveDir[0] = clampRange(linearMoveDir[0] + linearMoveVelocity, keyMoveSpeedCap);
         } else if (Math.abs(linearMoveDir[0]) >= keyMoveThreshold) {
             linearMoveDir[0] *= this.keyMoveDrag;
@@ -319,9 +579,9 @@ export class FPSCameraController implements CameraController {
         const keyDownQE = swapQE ? 'KeyE' : 'KeyQ';
         const keyUpQE = swapQE ? 'KeyQ' : 'KeyE';
 
-        if (inputManager.isKeyDown(keyDownQE) || inputManager.isKeyDown('PageDown') || (inputManager.isKeyDown('ControlLeft') && inputManager.isKeyDown('Space')) || inputManager.isKeyDown('KeyC')) {
+        if (!this.isWalkMode && (inputManager.isKeyDown(keyDownQE) || inputManager.isKeyDown('PageDown') || (inputManager.isKeyDown('ControlLeft') && inputManager.isKeyDown('Space')) || inputManager.isKeyDown('KeyC'))) {
             linearMoveDir[1] = clampRange(linearMoveDir[1] - linearMoveVelocity, keyMoveSpeedCap);
-        } else if (inputManager.isKeyDown(keyUpQE) || inputManager.isKeyDown('PageUp') || inputManager.isKeyDown('Space')) {
+        } else if (!this.isWalkMode && (inputManager.isKeyDown(keyUpQE) || inputManager.isKeyDown('PageUp') || inputManager.isKeyDown('Space'))) {
             linearMoveDir[1] = clampRange(linearMoveDir[1] + linearMoveVelocity, keyMoveSpeedCap);
         } else if (Math.abs(linearMoveDir[1]) >= keyMoveThreshold) {
             linearMoveDir[1] *= this.keyMoveDrag;
@@ -341,11 +601,11 @@ export class FPSCameraController implements CameraController {
         }
 
         // Hover Mode
-        if (this.isHoverModeAvailable){
+        if (this.isHoverModeAvailable || this.isWalkMode) {
             if (inputManager.isKeyDownEventTriggered("KeyX")) {
                 this.isInHoverMode = !this.isInHoverMode;
             }
-            if (this.isInHoverMode) {
+            if (this.isInHoverMode || this.isWalkMode) {
                 viewForward[1] = viewRight[1] = 0;
                 vec3.normalize(viewForward, viewForward);
                 vec3.normalize(viewRight, viewRight);
@@ -360,18 +620,41 @@ export class FPSCameraController implements CameraController {
 
             vec3.scale(linearVelocity, linearVelocity, this.sceneMoveSpeedMult * (dt / FPS));
 
-            camera.worldMatrix[12] += linearVelocity[0];
-            camera.worldMatrix[13] += linearVelocity[1];
-            camera.worldMatrix[14] += linearVelocity[2];
-            updated = true;
+            const oldPosition = scratchVec3e;
+            const attemptedVelocity = scratchVec3f;
+            const candidatePosition = scratchVec3a;
+            vec3.set(oldPosition, camera.worldMatrix[12], camera.worldMatrix[13], camera.worldMatrix[14]);
+            vec3.copy(attemptedVelocity, linearVelocity);
+            vec3.add(candidatePosition, oldPosition, attemptedVelocity);
+
+            if (this.isWalkMode && this.collision !== null && this.walkBodyCollides(oldPosition, candidatePosition)) {
+                vec3.zero(linearVelocity);
+
+                for (let axis = 0; axis < 3; axis++) {
+                    vec3.copy(candidatePosition, oldPosition);
+                    vec3.add(candidatePosition, candidatePosition, linearVelocity);
+                    candidatePosition[axis] += attemptedVelocity[axis];
+
+                    if (!this.walkBodyCollides(oldPosition, candidatePosition)) {
+                        linearVelocity[axis] = attemptedVelocity[axis];
+                    }
+                }
+            }
+
+            if (!vec3.exactEquals(linearVelocity, Vec3Zero)) {
+                camera.worldMatrix[12] += linearVelocity[0];
+                camera.worldMatrix[13] += linearVelocity[1];
+                camera.worldMatrix[14] += linearVelocity[2];
+                updated = true;
+            }
         } else {
             vec3.copy(linearVelocity, Vec3Zero);
         }
 
         const invertXMult = inputManager.invertX ? -1 : 1;
         const invertYMult = inputManager.invertY ? -1 : 1;
-        const dx = inputManager.getMouseDeltaX() * (-1 / this.mouseLookSpeed) * invertXMult;
-        const dy = inputManager.getMouseDeltaY() * (-1 / this.mouseLookSpeed) * invertYMult;
+        const dx = this.isWalkMode ? 0 : inputManager.getMouseDeltaX() * (-1 / this.mouseLookSpeed) * invertXMult;
+        const dy = this.isWalkMode ? 0 : inputManager.getMouseDeltaY() * (-1 / this.mouseLookSpeed) * invertYMult;
 
         const rotateAngles = this.rotateAngles;
         vec3.zero(rotateAngles);
@@ -397,6 +680,17 @@ export class FPSCameraController implements CameraController {
             rotateAngles[2] -= keyAngleChangeVel;
         else if (inputManager.isKeyDown('KeyO'))
             rotateAngles[2] += keyAngleChangeVel;
+        if (this.isWalkMode) {
+            if (inputManager.isKeyDown('ArrowLeft'))
+                rotateAngles[0] += keyAngleChangeVel * invertXMult;
+            else if (inputManager.isKeyDown('ArrowRight'))
+                rotateAngles[0] -= keyAngleChangeVel * invertXMult;
+            if (inputManager.isKeyDown('ArrowUp'))
+                rotateAngles[1] += keyAngleChangeVel * invertYMult;
+            else if (inputManager.isKeyDown('ArrowDown'))
+                rotateAngles[1] -= keyAngleChangeVel * invertYMult;
+            rotateAngles[2] = 0;
+        }
 
         if (!vec3.exactEquals(rotateAngles, Vec3Zero)) {
             // Construct our rotation matrix from our angle changes.
@@ -428,6 +722,177 @@ export class FPSCameraController implements CameraController {
         this.forceUpdate = false;
 
         return important ? CameraUpdateResult.ImportantChange : updated ? CameraUpdateResult.Changed : CameraUpdateResult.Unchanged;
+    }
+
+    protected walkBodyCollides(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        return this.collision !== null && this.collision.lineCheck(p0, p1);
+    }
+}
+
+export class WalkCameraController extends FPSCameraController {
+    public override isHoverModeAvailable = false;
+    public override usePointerLock = false;
+    protected override isWalkMode = true;
+
+    private groundProbe = vec3.create();
+    private groundBottom = vec3.create();
+    private groundTop = vec3.create();
+    private closestSurface = vec3.create();
+    private walkForward = vec3.create();
+    private walkRight = vec3.create();
+    private bodyOffset = vec3.create();
+    private bodyStart = vec3.create();
+    private bodyEnd = vec3.create();
+
+    private eyeHeight = 1.7;
+    private verticalVelocity = 0;
+    private grounded = false;
+
+    constructor(private autoTeleportOnCollision = true) {
+        super();
+    }
+
+    public override setCollision(collision: CameraCollision | null): void {
+        super.setCollision(collision);
+        if (collision !== null && this.camera !== undefined) {
+            this.eyeHeight = collision.getRecommendedEyeHeight?.() ?? 1.7;
+            this.verticalVelocity = 0;
+            if (this.autoTeleportOnCollision)
+                this.teleportToLevel();
+        }
+    }
+
+    public teleportToLevel(): boolean {
+        if (this.collision === null || this.camera === undefined)
+            return false;
+
+        vec3.set(this.groundProbe, this.camera.worldMatrix[12], this.camera.worldMatrix[13], this.camera.worldMatrix[14]);
+        vec3.set(this.walkForward, 0, -1_000_000, 0);
+        const hitWalkableSurface =
+            (this.collision.getFirstWalkableIntersection?.(this.groundProbe, this.walkForward, this.closestSurface) === true) ||
+            (this.collision.getClosestSurfacePoint?.(this.groundProbe, this.closestSurface) === true);
+        if (hitWalkableSurface) {
+            this.camera.worldMatrix[12] = this.closestSurface[0];
+            this.camera.worldMatrix[13] = this.closestSurface[1] + this.eyeHeight;
+            this.camera.worldMatrix[14] = this.closestSurface[2];
+            this.setLevelOrientation();
+            this.camera.worldMatrixUpdated();
+            this.cameraUpdateForced();
+            this.forceUpdate = true;
+            return true;
+        }
+
+        vec3.copy(this.groundTop, this.groundProbe);
+        vec3.set(this.groundBottom, this.groundProbe[0], this.groundProbe[1] - 1_000_000, this.groundProbe[2]);
+        const floorY = this.findFloorY(this.groundTop, this.groundBottom);
+        if (floorY === null)
+            return false;
+
+        this.camera.worldMatrix[13] = floorY + this.eyeHeight;
+        this.setLevelOrientation();
+        this.camera.worldMatrixUpdated();
+        this.cameraUpdateForced();
+        this.forceUpdate = true;
+        return true;
+    }
+
+    public override update(inputManager: InputManager, dt: number): CameraUpdateResult {
+        let result = super.update(inputManager, dt);
+        if (this.collision === null)
+            return result;
+
+        if (this.grounded && inputManager.isKeyDownEventTriggered('Space')) {
+            this.verticalVelocity = this.eyeHeight * 2.5;
+            this.grounded = false;
+        }
+
+        const previousY = this.camera.worldMatrix[13];
+        this.verticalVelocity -= (this.eyeHeight / 1.7) * 9.8 * (dt / 1000);
+        let nextY = previousY + this.verticalVelocity * (dt / 1000);
+
+        vec3.set(this.groundProbe, this.camera.worldMatrix[12], this.camera.worldMatrix[13], this.camera.worldMatrix[14]);
+        vec3.set(this.groundTop, this.groundProbe[0], Math.max(previousY, nextY), this.groundProbe[2]);
+        vec3.set(this.groundBottom, this.groundProbe[0], Math.min(nextY, previousY - this.eyeHeight * 3), this.groundProbe[2]);
+        let floorY = this.findFloorY(this.groundTop, this.groundBottom);
+        if (this.verticalVelocity > 0 && this.verticalVelocity * (dt / 1000) > 0.01) {
+            vec3.set(this.bodyStart, this.camera.worldMatrix[12], previousY, this.camera.worldMatrix[14]);
+            vec3.set(this.bodyEnd, this.camera.worldMatrix[12], nextY, this.camera.worldMatrix[14]);
+            if (this.walkBodyCollides(this.bodyStart, this.bodyEnd)) {
+                this.verticalVelocity = 0;
+                nextY = previousY;
+            }
+            floorY = null;
+        }
+
+        if (floorY === null)
+            this.grounded = false;
+        else if (this.verticalVelocity <= 0) {
+            nextY = Math.max(nextY, floorY + this.eyeHeight);
+            this.verticalVelocity = 0;
+            this.grounded = true;
+        }
+
+        if (Math.abs(nextY - this.camera.worldMatrix[13]) > 0.001) {
+            this.camera.worldMatrix[13] = nextY;
+            this.camera.worldMatrixUpdated();
+            this.forceUpdate = true;
+            result = CameraUpdateResult.Changed;
+        }
+        return result;
+    }
+
+    protected override walkBodyCollides(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        if (this.collision === null)
+            return false;
+
+        if (this.collision.lineCheck(p0, p1))
+            return true;
+
+        const radius = this.eyeHeight * 0.22;
+        for (let i = 0; i < 8; i++) {
+            const angle = i * Math.PI / 4;
+            vec3.set(this.bodyOffset, Math.cos(angle) * radius, -this.eyeHeight * 0.55, Math.sin(angle) * radius);
+            vec3.add(this.bodyStart, p0, this.bodyOffset);
+            vec3.add(this.bodyEnd, p1, this.bodyOffset);
+            if (this.collision.lineCheck(this.bodyStart, this.bodyEnd))
+                return true;
+        }
+        return false;
+    }
+
+    private findFloorY(top: ReadonlyVec3, bottom: ReadonlyVec3): number | null {
+        if (this.collision === null || !this.collision.lineCheck(top, bottom))
+            return null;
+
+        let above = top[1], below = bottom[1];
+        for (let i = 0; i < 28; i++) {
+            const middle = (above + below) * 0.5;
+            vec3.set(this.groundProbe, top[0], middle, top[2]);
+            if (this.collision.lineCheck(top, this.groundProbe))
+                below = middle;
+            else
+                above = middle;
+        }
+        return (above + below) * 0.5;
+    }
+
+    private setLevelOrientation(): void {
+        vec3.set(this.walkForward, -this.camera.worldMatrix[8], 0, -this.camera.worldMatrix[10]);
+        if (vec3.squaredLength(this.walkForward) < 0.0001)
+            vec3.set(this.walkForward, 0, 0, -1);
+        vec3.normalize(this.walkForward, this.walkForward);
+        vec3.cross(this.walkRight, this.walkForward, Vec3UnitY);
+        vec3.normalize(this.walkRight, this.walkRight);
+
+        this.camera.worldMatrix[0] = this.walkRight[0];
+        this.camera.worldMatrix[1] = this.walkRight[1];
+        this.camera.worldMatrix[2] = this.walkRight[2];
+        this.camera.worldMatrix[4] = 0;
+        this.camera.worldMatrix[5] = 1;
+        this.camera.worldMatrix[6] = 0;
+        this.camera.worldMatrix[8] = -this.walkForward[0];
+        this.camera.worldMatrix[9] = 0;
+        this.camera.worldMatrix[10] = -this.walkForward[2];
     }
 }
 

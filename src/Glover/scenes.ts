@@ -21,7 +21,7 @@ import { GfxRenderHelper } from '../gfx/render/GfxRenderHelper.js';
 import { GfxRenderInstList, GfxRenderInstManager } from '../gfx/render/GfxRenderInstManager.js';
 import { assert } from '../util.js';
 
-import { CameraController } from '../Camera.js';
+import { CameraCollision, CameraController, StaticCameraCollision } from '../Camera.js';
 import { makeAttachmentClearDescriptor, makeBackbufferDescSimple, standardFullClearRenderPassDescriptor } from '../gfx/helpers/RenderGraphHelpers.js';
 import { GfxrAttachmentSlot } from '../gfx/render/GfxRenderGraph.js';
 
@@ -1133,6 +1133,7 @@ class GloverRenderer implements Viewer.SceneGfx {
 
     private initTime: number;
     private originalVisibility = new Map<Object, boolean>();
+    private cameraCollision: StaticCameraCollision | null = null;
 
     constructor(device: GfxDevice, public textureHolder: GloverTextureHolder) {
         this.renderHelper = new GfxRenderHelper(device);
@@ -1141,6 +1142,17 @@ class GloverRenderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(10/60);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            for (const platform of this.platforms) {
+                if (platform.actor !== null)
+                    platform.actor.addCameraCollision(this.cameraCollision);
+            }
+        }
+        return this.cameraCollision;
     }
 
     public createPanels(): UI.Panel[] {

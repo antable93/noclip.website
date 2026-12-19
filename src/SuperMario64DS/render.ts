@@ -7,7 +7,7 @@ import * as NITRO_GX from './nitro_gx.js';
 import * as Viewer from '../viewer.js';
 
 import { DeviceProgram } from '../Program.js';
-import { computeViewMatrix, computeViewMatrixSkybox } from '../Camera.js';
+import { computeViewMatrix, computeViewMatrixSkybox, StaticCameraCollision } from '../Camera.js';
 import { TextureMapping } from '../TextureHolder.js';
 import { GfxFormat, GfxBufferUsage, GfxBlendMode, GfxBlendFactor, GfxDevice, GfxBuffer, GfxVertexBufferFrequency, GfxTexFilterMode, GfxMipFilterMode, GfxInputLayout, GfxVertexAttributeDescriptor, GfxSampler, makeTextureDescriptor2D, GfxMegaStateDescriptor, GfxTexture, GfxInputLayoutBufferDescriptor, GfxVertexBufferDescriptor, GfxIndexBufferDescriptor, GfxBufferFrequencyHint } from '../gfx/platform/GfxPlatform.js';
 import { fillMatrix4x3, fillMatrix4x2, fillColor } from '../gfx/helpers/UniformBufferHelpers.js';
@@ -481,6 +481,24 @@ export class BMDModelInstance {
                 mat4.mul(dst, this.jointMatrices[joint.parentJointIdx], jointMatrix);
             } else {
                 mat4.mul(dst, this.modelMatrix, jointMatrix);
+            }
+        }
+    }
+
+    public addToCameraCollision(dst: StaticCameraCollision): void {
+        if (this.isSkybox)
+            return;
+        this.computeJointMatrices();
+        for (let i = 0; i < this.bmdData.batchData.length; i++) {
+            const batchData = this.bmdData.batchData[i];
+            const vertexData = batchData.vertexData.nitroVertexData;
+            for (let j = 0; j < batchData.batch.matrixTable.length; j++) {
+                const matrixId = batchData.batch.matrixTable[j];
+                const jointIdx = this.bmdData.bmd.matrixToJointTable[matrixId];
+                dst.addMesh(vertexData.packedVertexBuffer, vertexData.packedVertexBuffer.length / NITRO_GX.VERTEX_SIZE, vertexData.indexBuffer, {
+                    positionStride: NITRO_GX.VERTEX_SIZE,
+                    modelMatrix: this.jointMatrices[jointIdx],
+                });
             }
         }
     }

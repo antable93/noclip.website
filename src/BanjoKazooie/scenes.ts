@@ -19,7 +19,8 @@ import { assert, hexzero, assertExists } from '../util.js';
 import { DataFetcher } from '../DataFetcher.js';
 import { MathConstants, scaleMatrix } from '../MathHelpers.js';
 import { ConfigurableEmitter, quicksandConfig, WaterfallEmitter, emitAlongLine, torchSmokeConfig, torchSparkleConfig, ScaledEmitter, LavaRockEmitter, SceneEmitterHolder } from './particles.js';
-import { CameraController } from '../Camera.js';
+import { CameraCollision, CameraController } from '../Camera.js';
+import { StaticCameraCollision } from '../Camera.js';
 import { GfxrAttachmentSlot } from '../gfx/render/GfxRenderGraph.js';
 import { makeBackbufferDescSimple, opaqueBlackFullClearRenderPassDescriptor } from '../gfx/helpers/RenderGraphHelpers.js';
 
@@ -31,6 +32,7 @@ class BKRenderer implements Viewer.SceneGfx {
     public geoDatas: RenderData[] = [];
     public sceneEmitters: SceneEmitterHolder;
     public rails: Actors.Rail[] = [];
+    private cameraCollision: StaticCameraCollision | null = null;
 
     public renderHelper: GfxRenderHelper;
     public renderInstListSky = new GfxRenderInstList();
@@ -43,6 +45,15 @@ class BKRenderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(30/60);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            for (let i = 0; i < this.geoRenderers.length; i++)
+                this.geoRenderers[i].addToCameraCollision(this.cameraCollision);
+        }
+        return this.cameraCollision;
     }
 
     public createPanels(): UI.Panel[] {

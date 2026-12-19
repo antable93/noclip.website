@@ -16,6 +16,7 @@ import { clamp, lerp, MathConstants, Vec3Zero, Vec3UnitY, getMatrixAxisX, getMat
 import { setAttachmentStateSimple } from '../gfx/helpers/GfxMegaStateDescriptorHelpers.js';
 import { RenderData, F3DEX_Program, GeometryData, BoneAnimator, AnimationMode, AdjustableAnimationController } from '../BanjoKazooie/render.js';
 import { calcTextureMatrixFromRSPState } from '../Common/N64/RSP.js';
+import { StaticCameraCollision } from '../Camera.js';
 
 function updateVertexEffectState(effect: VertexAnimationEffect, timeInSeconds: number, deltaSeconds: number) {
     switch (effect.type) {
@@ -657,6 +658,16 @@ export class GeometryRenderer {
 
         // Traverse the node tree.
         this.rootNodeRenderer = this.buildGeoNodeRenderer(geo.rootNode);
+    }
+
+    public addToCameraCollision(dst: StaticCameraCollision): void {
+        if (this.isSkybox)
+            return;
+        const sharedOutput = this.geometryData.renderData.sharedOutput;
+        dst.addMesh(this.vertexBufferData, sharedOutput.vertices.length, sharedOutput.indices, {
+            positionStride: 10,
+            modelMatrix: this.modelMatrix,
+        });
     }
 
     private buildGeoNodeRenderer(node: GeoNode): GeoNodeRenderer {

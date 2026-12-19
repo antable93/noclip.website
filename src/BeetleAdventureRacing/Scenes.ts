@@ -1,4 +1,5 @@
-import { CameraController } from "../Camera.js";
+import { CameraCollision, CameraController, StaticCameraCollision } from "../Camera.js";
+import { mat4, ReadonlyVec3 } from "gl-matrix";
 import { colorNewFromRGBA } from "../Color.js";
 import { makeBackbufferDescSimple, makeAttachmentClearDescriptor } from "../gfx/helpers/RenderGraphHelpers.js";
 import { GfxDevice } from "../gfx/platform/GfxPlatform.js";
@@ -54,7 +55,7 @@ export class RendererStore implements Destroyable {
 // This needs to be a global because of how noclip compares binding layouts when deciding whether to make a new one
 const bindingLayouts = [{ numUniformBuffers: 3, numSamplers: 2 }];
 
-class BARRenderer implements SceneGfx {
+class BARRenderer implements SceneGfx, CameraCollision {
     public renderHelper: GfxRenderHelper;
     private renderInstListMain = new GfxRenderInstList();
 
@@ -69,6 +70,8 @@ class BARRenderer implements SceneGfx {
     private trackDataRenderer: TrackDataRenderer;
 
     private inputManager: InputManager;
+    private collision = new StaticCameraCollision();
+    private hasCollision = false;
 
     // TODO: maybe make a context object for some of these parameters
     constructor(device: GfxDevice, context: SceneContext, rendererStore: RendererStore, uvtr: UVTR, uven: UVEN | null, private sceneIndex: number | null, private filesystem: Filesystem) {
@@ -105,12 +108,53 @@ class BARRenderer implements SceneGfx {
         if (trackData !== null)
             this.trackDataRenderer = new TrackDataRenderer(trackData, this.renderHelper.debugDraw);
 
+        const shiftMatrix = mat4.fromValues(
+            0, 0, 1, 0,
+            1, 0, 0, 0,
+            0, 1, 0, 0,
+            0, 0, 0, 1
+        );
+        const addMaterials = (materials: any[], placementMatrix: mat4) => {
+            const worldMatrix = mat4.mul(mat4.create(), shiftMatrix, placementMatrix);
+            for (let i = 0; i < materials.length; i++) {
+                const material = materials[i];
+                if (material.indexData.length === 0)
+                    continue;
+                this.collision.addMesh(material.vertexData, material.vertCount, material.indexData, { positionStride: 9, modelMatrix: worldMatrix });
+                this.hasCollision = true;
+            }
+        };
+        const addUVMD = (uvmd: any, placementMatrix: mat4) => {
+            const lod0 = uvmd.lods[0];
+            for (let i = 0; i < lod0.modelParts.length; i++) {
+                const modelMatrix = mat4.mul(mat4.create(), placementMatrix, uvmd.matrices[i]);
+                addMaterials(lod0.modelParts[i].materials, modelMatrix);
+            }
+        };
+        const addUVCT = (uvct: any, placementMatrix: mat4) => {
+            addMaterials(uvct.materials, placementMatrix);
+            for (let i = 0; i < uvct.uvmds.length; i++) {
+                const modelMatrix = mat4.mul(mat4.create(), placementMatrix, uvct.uvmds[i][1]);
+                addUVMD(uvct.uvmds[i][0], modelMatrix);
+            }
+        };
+        for (let i = 0; i < uvtr.uvcts.length; i++)
+            addUVCT(uvtr.uvcts[i][0], uvtr.uvcts[i][1]);
+
         this.inputManager = context.inputManager;
     }
 
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(0.02);
+    }
+
+    public getCameraCollision(): CameraCollision | null {
+        return this.hasCollision ? this : null;
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        return this.collision.lineCheck(p0, p1);
     }
 
     // TODO: enable/disable textures and vertex colors

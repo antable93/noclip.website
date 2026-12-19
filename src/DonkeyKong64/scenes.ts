@@ -15,7 +15,7 @@ import { TextureMapping, FakeTextureHolder } from '../TextureHolder.js';
 import { DrawCall, RSP_Geometry, RSPState, runDL_F3DEX2, RSPOutput } from './f3dex2.js';
 import { translateBlendMode, translateCullMode } from '../PokemonSnap/f3dex2.js';
 import { GfxRenderInstList, GfxRenderInstManager } from '../gfx/render/GfxRenderInstManager.js';
-import { computeViewMatrixSkybox, computeViewMatrix, CameraController } from '../Camera.js';
+import { computeViewMatrixSkybox, computeViewMatrix, CameraCollision, CameraController } from '../Camera.js';
 import { fillMatrix4x3, fillMatrix4x2, fillVec4, fillMatrix4x4 } from '../gfx/helpers/UniformBufferHelpers.js';
 import { translateCM, Texture, OtherModeH_Layout, OtherModeH_CycleType } from '../Common/N64/RDP.js';
 import { GfxRenderHelper } from '../gfx/render/GfxRenderHelper.js';
@@ -29,6 +29,7 @@ import * as Deflate from '../Common/Compression/Deflate.js';
 import { calcTextureMatrixFromRSPState } from '../Common/N64/RSP.js';
 import { GfxrAttachmentSlot } from '../gfx/render/GfxRenderGraph.js';
 import { createBufferFromData } from '../gfx/helpers/BufferHelpers.js';
+import { TriangleMeshCameraCollision } from '../CameraCollisionMesh.js';
 
 const pathBase = `DonkeyKong64`;
 
@@ -351,6 +352,10 @@ export class RootMeshRenderer {
         this.rootNodeRenderer = this.buildGeoNodeRenderer(device, cache, geo);
     }
 
+    public getMeshData(): MeshData {
+        return this.geometryData;
+    }
+
     private buildGeoNodeRenderer(device: GfxDevice, cache: GfxRenderCache, node: Mesh): MeshRenderer {
         const geoNodeRenderer = new MeshRenderer();
 
@@ -436,6 +441,7 @@ class DK64Renderer implements Viewer.SceneGfx {
     public meshRenderers: RootMeshRenderer[] = [];
 
     public textureHolder = new FakeTextureHolder([]);
+    private cameraCollision = new TriangleMeshCameraCollision();
 
     constructor(device: GfxDevice) {
         this.renderHelper = new GfxRenderHelper(device);
@@ -443,6 +449,32 @@ class DK64Renderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(30/60);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision.meshes.length === 0)
+            this.addCameraCollisionMeshes();
+        return this.cameraCollision;
+    }
+
+    private addCameraCollisionMeshes(): void {
+        for (const meshRenderer of this.meshRenderers) {
+            if (meshRenderer.isSkybox)
+                continue;
+            const meshData = meshRenderer.getMeshData();
+            const vertices = new Float32Array(meshData.mesh.sharedOutput.vertices.length * 3);
+            for (let i = 0; i < meshData.mesh.sharedOutput.vertices.length; i++) {
+                const vertex = meshData.mesh.sharedOutput.vertices[i];
+                vertices[i * 3 + 0] = vertex.x;
+                vertices[i * 3 + 1] = vertex.y;
+                vertices[i * 3 + 2] = vertex.z;
+            }
+            const output = meshData.mesh.rspOutput;
+            if (output === null)
+                continue;
+            for (const drawCall of output.drawCalls)
+                this.cameraCollision.addMesh({ vertices, indices: meshData.mesh.sharedOutput.indices.slice(drawCall.firstIndex, drawCall.firstIndex + drawCall.indexCount) });
+        }
     }
 
     public createPanels(): UI.Panel[] {

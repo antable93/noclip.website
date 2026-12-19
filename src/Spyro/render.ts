@@ -1,4 +1,4 @@
-import { mat4, vec3 } from "gl-matrix";
+import { mat4, ReadonlyVec3, vec3 } from "gl-matrix";
 import { defaultMegaState, makeMegaState, setAttachmentStateSimple } from "../gfx/helpers/GfxMegaStateDescriptorHelpers";
 import { GfxShaderLibrary } from "../gfx/helpers/GfxShaderLibrary";
 import { fillMatrix4x4 } from "../gfx/helpers/UniformBufferHelpers";
@@ -14,7 +14,7 @@ import { colorNewFromRGBA, White } from "../Color";
 import { DebugDrawFlags } from "../gfx/helpers/DebugDraw";
 import { GfxRenderInstManager } from "../gfx/render/GfxRenderInstManager";
 import { Destroyable } from "../SceneBase";
-import { computeViewMatrixSkybox } from "../Camera";
+import { CameraCollision, computeViewMatrixSkybox, StaticCameraCollision } from "../Camera";
 
 class Shader extends DeviceProgram {
     public static ub_SceneParams = 0;
@@ -135,7 +135,7 @@ function buildBatches(tileGroups: number[][], waterIndices?: number[]): { drawCa
     return { drawCalls, indices: new Uint32Array(indices) };
 }
 
-export class SpyroLevelRenderer {
+export class SpyroLevelRenderer implements CameraCollision {
     public showMobys: boolean = false;
     public useLOD: boolean = false;
     public showTextures: boolean = true;
@@ -152,6 +152,7 @@ export class SpyroLevelRenderer {
     private gameNumber: number;
     private scrollFlags: number[];
     private scrollSpeed: number;
+    private collision = new StaticCameraCollision();
 
     constructor(cache: GfxRenderCache, level: SpyroLevel, private mobyInstances: SpyroMobyInstance[]) {
         const device = cache.device;
@@ -212,6 +213,8 @@ export class SpyroLevelRenderer {
         this.drawCallsGround = groundBatches.drawCalls;
         this.drawCallsTransparent = transparentBatches.drawCalls;
         this.drawCallsLOD = lodBatches.drawCalls;
+        this.collision.addMesh(level.vertices, level.vertices.length / 3,
+            level.indicesGround.flat(), { modelMatrix: NOCLIP_SPACE_CORRECTION });
 
         this.inputLayout = cache.createInputLayout({
             vertexAttributeDescriptors: [
@@ -226,6 +229,10 @@ export class SpyroLevelRenderer {
             ],
             indexBufferFormat: GfxFormat.U32_R
         });
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        return this.collision.lineCheck(p0, p1);
     }
 
     public prepareToRender(device: GfxDevice, renderHelper: GfxRenderHelper, viewerInput: ViewerRenderInput) {

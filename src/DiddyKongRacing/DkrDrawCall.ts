@@ -13,6 +13,7 @@ import { DkrTexture } from './DkrTexture.js';
 import { DkrFinalVertex, DkrTriangleBatch } from './DkrTriangleBatch.js';
 import { F3DDKR_Program } from './F3DDKR_Program.js';
 import { createBufferFromData } from '../gfx/helpers/BufferHelpers.js';
+import { StaticCameraCollision } from '../Camera.js';
 
 // Currently known flags
 const FLAG_ENABLE_DEPTH_WRITE    = 0x00000010;
@@ -65,6 +66,18 @@ export class DkrDrawCall {
             this.flags = triBatch.getFlags();
         }
         this.vertices = this.vertices.concat(triBatch.getVertices());
+    }
+
+    public addToCameraCollision(dst: StaticCameraCollision): void {
+        const positions = new Float32Array(this.vertices.length * 3);
+        const indices = new Uint32Array(this.vertices.length);
+        for (let i = 0; i < this.vertices.length; i++) {
+            positions[i * 3 + 0] = this.vertices[i].x;
+            positions[i * 3 + 1] = this.vertices[i].y;
+            positions[i * 3 + 2] = this.vertices[i].z;
+            indices[i] = i;
+        }
+        dst.addMesh(positions, this.vertices.length, indices);
     }
 
     public build(cache: GfxRenderCache, animations: DkrObjectAnimation[] | null = null): void {

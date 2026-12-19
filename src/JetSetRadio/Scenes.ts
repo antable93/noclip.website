@@ -1,8 +1,8 @@
 
-import { mat4 } from "gl-matrix";
+import { mat4, ReadonlyVec3 } from "gl-matrix";
 import ArrayBufferSlice from "../ArrayBufferSlice.js";
 import * as BYML from '../byml.js';
-import { CameraController } from "../Camera.js";
+import { CameraCollision, CameraController, StaticCameraCollision } from "../Camera.js";
 import { Magenta, White } from "../Color.js";
 import { DataFetcher } from "../DataFetcher.js";
 import { makeBackbufferDescSimple, standardFullClearRenderPassDescriptor } from "../gfx/helpers/RenderGraphHelpers.js";
@@ -57,7 +57,7 @@ export class PVRTextureHolder extends TextureHolder {
 
 const bindingLayouts: GfxBindingLayoutDescriptor[] = [{ numUniformBuffers: 2, numSamplers: 1 }];
 
-class JetSetRadioRenderer implements SceneGfx {
+class JetSetRadioRenderer implements SceneGfx, CameraCollision {
     public renderHelper: GfxRenderHelper;
     private renderInstListMain = new GfxRenderInstList();
     public clearPass = standardFullClearRenderPassDescriptor;
@@ -66,6 +66,7 @@ class JetSetRadioRenderer implements SceneGfx {
     public actions: NjsActionInstance[] = [];
 
     private lightDirection = mat4.create();
+    private collision = new StaticCameraCollision();
 
     constructor(context: SceneContext, stageData: StageData) {
         this.renderHelper = new GfxRenderHelper(context.device, context);
@@ -74,6 +75,26 @@ class JetSetRadioRenderer implements SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(.03);
+    }
+
+    public addActionCollision(action: NjsActionInstance): void {
+        for (const object of action.objects) {
+            if (object.model === null)
+                continue;
+            for (const mesh of object.model.meshes) {
+                const positions = mesh.data.mesh.vertexData.positions.flatMap((p) => [p[0], p[1], p[2]]);
+                this.collision.addMesh(positions, positions.length / 3, mesh.data.mesh.indexData,
+                    { modelMatrix: object.modelMatrix });
+            }
+        }
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this;
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        return this.collision.lineCheck(p0, p1);
     }
 
     public render(device: GfxDevice, viewerInput: ViewerRenderInput) {
@@ -323,6 +344,7 @@ class JetSetRadioSceneDesc implements SceneDesc {
             mat4.scale(modelMatrix, modelMatrix, object.Scale);
             actionInstance.update(modelMatrix, 0);
             renderer.actions.push(actionInstance);
+            renderer.addActionCollision(actionInstance);
         }
 
         if (stageData.Skybox !== null) {

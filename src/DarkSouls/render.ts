@@ -1,7 +1,7 @@
 
 import { ReadonlyMat4, mat4, vec2, vec3, vec4 } from "gl-matrix";
 import ArrayBufferSlice from "../ArrayBufferSlice.js";
-import { Camera, CameraController, computeViewSpaceDepthFromWorldSpaceAABB } from "../Camera.js";
+import { Camera, CameraCollision, CameraController, computeViewSpaceDepthFromWorldSpaceAABB, StaticCameraCollision } from "../Camera.js";
 import { Color, Red, TransparentBlack, White, colorCopy, colorFromRGBA, colorNewCopy } from "../Color.js";
 import { dfRange, dfShow } from "../DebugFloaters.js";
 import { interactiveVizSliderSelect } from '../DebugJunk.js';
@@ -224,12 +224,29 @@ export class FLVERData {
     public batchData: BatchData[] = [];
     private indexBuffer: GfxBuffer;
     private vertexBuffer: GfxBuffer;
+    private collisionVertices: Float32Array[] = [];
+    private collisionIndices: Uint16Array[][] = [];
 
     constructor(cache: GfxRenderCache, public flver: FLVER) {
         const vertexBufferDatas: ArrayBufferSlice[] = [];
         const indexBufferDatas: ArrayBufferSlice[] = [];
         vertexBufferDatas.push(new ArrayBufferSlice(new ArrayBuffer(64)));
         for (let i = 0; i < flver.inputStates.length; i++) {
+            const inputState = flver.inputStates[i];
+            const layout = flver.inputLayouts[inputState.inputLayoutIndex];
+            const position = layout.vertexAttributes.find((attribute) => attribute.semantic === VertexInputSemantic.Position);
+            const vertexCount = inputState.vertexData.byteLength / inputState.vertexSize;
+            const positions = new Float32Array(vertexCount * 3);
+            if (position !== undefined) {
+                const view = inputState.vertexData.createDataView();
+                for (let j = 0; j < vertexCount; j++) {
+                    const offset = j * inputState.vertexSize + position.offset;
+                    positions[j * 3 + 0] = view.getFloat32(offset + 0, true);
+                    positions[j * 3 + 1] = view.getFloat32(offset + 4, true);
+                    positions[j * 3 + 2] = view.getFloat32(offset + 8, true);
+                }
+            }
+            this.collisionVertices.push(positions);
             vertexBufferDatas.push(flver.inputStates[i].vertexData);
             flver.inputStates[i].vertexData = null as unknown as ArrayBufferSlice;
         }
@@ -242,9 +259,11 @@ export class FLVERData {
 
         for (let i = 0; i < flver.batches.length; i++) {
             const batch = flver.batches[i];
+            this.collisionIndices[i] = [];
             for (let j = 0; j < batch.primitiveIndexes.length; j++) {
                 const primitive = flver.primitives[batch.primitiveIndexes[j]];
                 const triangleIndexData = filterDegenerateTriangleIndexBuffer(convertToTriangleIndexBuffer(GfxTopology.TriStrips, primitive.indexData.createTypedArray(Uint16Array)));
+                this.collisionIndices[i].push(triangleIndexData.slice());
                 const triangleIndexCount = triangleIndexData.byteLength / 2;
                 indexBufferDatas.push(new ArrayBufferSlice(triangleIndexData.buffer));
                 triangleIndexCounts.push(triangleIndexCount);
@@ -266,6 +285,15 @@ export class FLVERData {
     public destroy(device: GfxDevice): void {
         device.destroyBuffer(this.vertexBuffer);
         device.destroyBuffer(this.indexBuffer);
+    }
+
+    public addCameraCollision(dst: StaticCameraCollision, modelMatrix: ReadonlyMat4): void {
+        for (let i = 0; i < this.flver.batches.length; i++) {
+            const batch = this.flver.batches[i];
+            const vertices = this.collisionVertices[batch.inputStateIndex];
+            for (const indices of this.collisionIndices[i])
+                dst.addMesh(vertices, vertices.length / 3, indices, { modelMatrix });
+        }
     }
 }
 
@@ -2021,6 +2049,16 @@ export class MSBRenderer {
         renderInstManager.popTemplate();
     }
 
+    public addCameraCollision(dst: StaticCameraCollision): void {
+        const transform = mat4.create();
+        for (const instance of this.flverInstances) {
+            if (!instance.visible)
+                continue;
+            mat4.mul(transform, noclipSpaceFromDarkSoulsSpace, instance.modelMatrix);
+            instance.flverData.addCameraCollision(dst, transform);
+        }
+    }
+
     public destroy(device: GfxDevice): void {
         this.modelHolder.destroy(device);
     }
@@ -2859,6 +2897,7 @@ export class DarkSoulsRenderer implements Viewer.SceneGfx {
     private toneCorrect: ToneCorrect;
     private cameraView = new CameraView();
     private textureMapping = nArray(1, () => new TextureMapping());
+    private cameraCollision: StaticCameraCollision | null = null;
 
     constructor(sceneContext: SceneContext) {
         this.renderHelper = new GfxRenderHelper(sceneContext.device, sceneContext);
@@ -2882,6 +2921,15 @@ export class DarkSoulsRenderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(1/100);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            for (const renderer of this.msbRenderers)
+                renderer.addCameraCollision(this.cameraCollision);
+        }
+        return this.cameraCollision;
     }
 
     private prepareToRender(viewerInput: Viewer.ViewerRenderInput): void {

@@ -6,7 +6,7 @@ import {
   processTrackFile,
   RumbleRacingTrackFile,
 } from "./rumbleRacing";
-import { mat4, vec3 } from "gl-matrix";
+import { mat4, ReadonlyVec3, vec3 } from "gl-matrix";
 import {
   makeBackbufferDescSimple,
   standardFullClearRenderPassDescriptor,
@@ -58,7 +58,7 @@ import {
   glowColorFromRGBA32,
 } from "./Glow";
 import { buildGlowDefs } from "./Lights";
-import { CameraController } from "../Camera";
+import { CameraCollision, CameraController, StaticCameraCollision } from "../Camera";
 
 const pathBase = `RumbleRacing`;
 const SOLID_PASS_ALPHA_REF = 0.99;
@@ -93,7 +93,7 @@ interface PowerUp {
 const scratchMatrix = mat4.create();
 const scratchShellMatrix = mat4.create();
 
-class RumbleRacingScene implements SceneGfx {
+class RumbleRacingScene implements SceneGfx, CameraCollision {
   private renderHelper: GfxRenderHelper;
   private renderInstList = new GfxRenderInstList(null);
   private blendedRenderInstList = new GfxRenderInstList(null);
@@ -118,6 +118,7 @@ class RumbleRacingScene implements SceneGfx {
   private powerUps: PowerUp[] = [];
   private powerUpInnerIndex: number | undefined;
   private powerUpOuterIndex: number | undefined;
+  private collision = new StaticCameraCollision();
 
   constructor(
     private sceneContext: SceneContext,
@@ -134,6 +135,19 @@ class RumbleRacingScene implements SceneGfx {
     }
 
     this.buildTrackGroups(cache);
+    for (const obf of trackFile.obfs) {
+      if (obf.name.includes("TRACKPAN"))
+        continue;
+      const visit = (node: typeof obf.rootNode): void => {
+        for (const buffer of node.buffers) {
+          const positions = buffer.positions.flatMap((p) => [p[0], p[1], p[2]]);
+          this.collision.addMesh(positions, buffer.positions.length, buffer.indices);
+        }
+        for (const child of node.children)
+          visit(child);
+      };
+      visit(obf.rootNode);
+    }
 
     for (let i = 0; i < this.trackFile.o3ds.length; i++) {
       const o3d = this.trackFile.o3ds[i];
@@ -561,6 +575,14 @@ class RumbleRacingScene implements SceneGfx {
 
   public adjustCameraController(c: CameraController) {
     c.setSceneMoveSpeedMult(1 / 300);
+  }
+
+  public getCameraCollision(): CameraCollision {
+    return this;
+  }
+
+  public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+    return this.collision.lineCheck(p0, p1);
   }
 
   public render(device: GfxDevice, viewerInput: ViewerRenderInput): void {

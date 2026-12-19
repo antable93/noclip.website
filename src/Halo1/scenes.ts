@@ -1,7 +1,7 @@
 
-import { mat4, ReadonlyMat4, vec3, vec4 } from 'gl-matrix';
+import { mat4, ReadonlyMat4, ReadonlyVec3, vec3, vec4 } from 'gl-matrix';
 import { AnimationFunction, FramebufferBlendFunction, FunctionSource, HaloBitmap, HaloBitmapReader, HaloBSP, HaloLightmap, HaloMaterial, HaloModel, HaloModelPart, HaloSceneManager, HaloScenery, HaloSceneryInstance, HaloShaderEnvironment, HaloShaderModel, HaloShaderTransparencyChicago, HaloShaderTransparencyGeneric, HaloShaderTransparentChicagoBitmap, HaloShaderTransparentGenericMap, HaloShaderTransparentWater, HaloShaderTransparentWaterRipple, HaloSky, ShaderAlphaInput, ShaderInput, ShaderMapping, ShaderOutput, ShaderOutputFunction, ShaderOutputMapping, ShaderTransparentChicagoColorFunction } from 'noclip-rust-support';
-import { CameraController, computeViewSpaceDepthFromWorldSpacePoint } from '../Camera.js';
+import { CameraCollision, CameraController, computeViewSpaceDepthFromWorldSpacePoint, StaticCameraCollision } from '../Camera.js';
 import { Color, colorCopy, colorNewCopy, White } from '../Color.js';
 import { fullscreenMegaState, setAttachmentStateSimple } from '../gfx/helpers/GfxMegaStateDescriptorHelpers.js';
 import { GfxShaderLibrary, glslGenerateFloat } from '../gfx/helpers/GfxShaderLibrary.js';
@@ -1465,7 +1465,7 @@ class LightmapRenderer {
     public materialRenderers: (MaterialRender | null)[];
     public visible = true;
 
-    constructor(public textureCache: TextureCache, renderCache: GfxRenderCache, public trisBuf: GfxBuffer, public bsp: HaloBSP, public mgr: HaloSceneManager, public bspIndex: number, public lightmap: HaloLightmap, public lightmapTex: TextureMapping | null, public fogEnabled: boolean) {
+    constructor(public textureCache: TextureCache, renderCache: GfxRenderCache, public trisBuf: GfxBuffer, private bspIndices: Uint16Array, public bsp: HaloBSP, public mgr: HaloSceneManager, public bspIndex: number, public lightmap: HaloLightmap, public lightmapTex: TextureMapping | null, public fogEnabled: boolean, collision: StaticCameraCollision) {
         this.modelData = [];
         this.materialRenderers = [];
         mgr.get_lightmap_materials(lightmap).forEach(material => {
@@ -1484,6 +1484,22 @@ class LightmapRenderer {
             }
 
             this.modelData.push(new LightmapModelData(renderCache, mgr, bsp, material, trisBuf));
+            if (shader instanceof rust.HaloShaderEnvironment) {
+                const vertices = mgr.get_material_vertex_data(material, bsp);
+                const view = new DataView(vertices.buffer, vertices.byteOffset, vertices.byteLength);
+                const vertexCount = vertices.byteLength / 56;
+                const positionData = new Float32Array(vertexCount * 3);
+                for (let i = 0; i < vertexCount; i++) {
+                    positionData[i * 3 + 0] = view.getFloat32(i * 56 + 0, true);
+                    positionData[i * 3 + 1] = view.getFloat32(i * 56 + 4, true);
+                    positionData[i * 3 + 2] = view.getFloat32(i * 56 + 8, true);
+                }
+                collision.addMesh(positionData, vertexCount, this.bspIndices, {
+                    indexOffset: material.get_index_offset(),
+                    indexCount: material.get_num_indices(),
+                    modelMatrix: noclipSpaceFromHaloSpace,
+                });
+            }
         });
     }
 
@@ -1821,16 +1837,18 @@ class SceneryRenderer {
 class BSPRenderer {
     public trisBuf: GfxBuffer;
     public lightmapRenderers: LightmapRenderer[];
+    public collision = new StaticCameraCollision();
 
     constructor(public textureCache: TextureCache, renderCache: GfxRenderCache, public bsp: HaloBSP, public mgr: HaloSceneManager, public bspIndex: number, public fogEnabled: boolean) {
-        this.trisBuf = createBufferFromData(renderCache.device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, mgr.get_bsp_indices(this.bsp).buffer);
+        const bspIndices = mgr.get_bsp_indices(this.bsp);
+        this.trisBuf = createBufferFromData(renderCache.device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, bspIndices.buffer);
         const lightmapsBitmap = this.mgr.resolve_bitmap_dependency(bsp.lightmaps_bitmap);
         this.lightmapRenderers = mgr.get_bsp_lightmaps(this.bsp).map(lightmap => {
             let lightmapTex: TextureMapping | null = null;
             if (lightmapsBitmap && lightmap.bitmap_index !== 65535) {
                 lightmapTex = this.textureCache.getTextureMapping(lightmapsBitmap!, lightmap.bitmap_index);
             }
-            return new LightmapRenderer(this.textureCache, renderCache, this.trisBuf, this.bsp, this.mgr, this.bspIndex, lightmap, lightmapTex, fogEnabled);
+            return new LightmapRenderer(this.textureCache, renderCache, this.trisBuf, bspIndices, this.bsp, this.mgr, this.bspIndex, lightmap, lightmapTex, fogEnabled, this.collision);
         });
     }
 
@@ -1888,7 +1906,7 @@ class View {
     }
 }
 
-class HaloScene implements Viewer.SceneGfx {
+class HaloScene implements Viewer.SceneGfx, CameraCollision {
     private renderHelper: GfxRenderHelper;
     private renderInstListMain = new GfxRenderInstList();
     public textureCache: TextureCache;
@@ -1947,6 +1965,18 @@ class HaloScene implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(1/1000);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this;
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        for (let i = 0; i < this.bspRenderers.length; i++) {
+            if (this.bspRenderers[i].collision.lineCheck(p0, p1))
+                return true;
+        }
+        return false;
     }
 
     public addBSP(bsp: HaloBSP, bspIndex: number) {

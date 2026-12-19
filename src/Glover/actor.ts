@@ -9,7 +9,7 @@ import * as Textures from './textures.js';
 import { mat4, ReadonlyVec3, vec3, vec4 } from "gl-matrix";
 import ArrayBufferSlice from '../ArrayBufferSlice.js';
 import { F3DEX_Program } from "../BanjoKazooie/render.js";
-import { computeViewMatrixSkybox } from '../Camera.js';
+import { computeViewMatrixSkybox, StaticCameraCollision } from '../Camera.js';
 import { setAttachmentStateSimple } from '../gfx/helpers/GfxMegaStateDescriptorHelpers.js';
 import { fillMatrix4x4, fillVec3v } from '../gfx/helpers/UniformBufferHelpers.js';
 import { GfxBlendFactor, GfxBlendMode, GfxDevice, GfxMegaStateDescriptor } from "../gfx/platform/GfxPlatform.js";
@@ -385,6 +385,29 @@ export class GloverActorRenderer implements Shadows.Collidable, Shadows.ShadowCa
 
     public updateDrawMatrices() {
         this.rootMesh.updateDrawMatricesTree(this.currentAnimTime, this.modelMatrix);
+    }
+
+    public addCameraCollision(dst: StaticCameraCollision): void {
+        this.rootMesh.updateDrawMatricesTree(this.currentAnimTime, this.modelMatrix);
+        this.rootMesh.forEachMesh((node) => {
+            const geometry = node.mesh.geometry;
+            if (geometry === null || geometry.numFaces === 0)
+                return;
+
+            const positions = new Float32Array(geometry.vertices.length * 3);
+            for (let i = 0; i < geometry.vertices.length; i++) {
+                positions[i * 3 + 0] = geometry.vertices[i].x;
+                positions[i * 3 + 1] = geometry.vertices[i].y;
+                positions[i * 3 + 2] = geometry.vertices[i].z;
+            }
+            const indices = new Uint32Array(geometry.faces.length * 3);
+            for (let i = 0; i < geometry.faces.length; i++) {
+                indices[i * 3 + 0] = geometry.faces[i].v0;
+                indices[i * 3 + 1] = geometry.faces[i].v1;
+                indices[i * 3 + 2] = geometry.faces[i].v2;
+            }
+            dst.addMesh(positions, geometry.vertices.length, indices, { modelMatrix: node.drawMatrix });
+        });
     }
 
     public playSkeletalAnimation(animIdx: number, startPlaying: boolean, queue: boolean, playbackSpeed: number | null = null) {

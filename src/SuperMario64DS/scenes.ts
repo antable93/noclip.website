@@ -23,6 +23,7 @@ import { MathConstants, clamp, scaleMatrix } from '../MathHelpers.js';
 import { GfxRenderCache } from '../gfx/render/GfxRenderCache.js';
 import { GfxrAttachmentSlot } from '../gfx/render/GfxRenderGraph.js';
 import { GfxRenderHelper } from '../gfx/render/GfxRenderHelper.js';
+import { CameraCollision, StaticCameraCollision } from '../Camera.js';
 
 // https://github.com/Arisotura/SM64DSe/blob/master/obj_list.txt
 enum ObjectId {
@@ -479,6 +480,7 @@ class SM64DSRenderer implements Viewer.SceneGfx {
     public animationController = new AnimationController();
 
     private currentScenarioIndex: number = -1;
+    private cameraCollision: StaticCameraCollision | null = null;
 
     private scenarioSelect: UI.SingleSelect;
     public onstatechanged!: () => void;
@@ -486,6 +488,15 @@ class SM64DSRenderer implements Viewer.SceneGfx {
     constructor(device: GfxDevice, public modelCache: ModelCache, public crg1Level: CRG1Level) {
         this.renderHelper = new GfxRenderHelper(device);
 
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            for (let i = 0; i < this.bmdRenderers.length; i++)
+                this.bmdRenderers[i].addToCameraCollision(this.cameraCollision);
+        }
+        return this.cameraCollision;
     }
 
     protected prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {

@@ -8,10 +8,11 @@ import { SceneContext } from '../SceneBase.js';
 import { readZELVIEW0, Headers, ZELVIEW0 } from './zelview0.js';
 import { RootMeshRenderer, MeshData, Mesh } from './render.js';
 import { RSPState, RSPOutput } from './f3dzex.js';
-import { CameraController } from '../Camera.js';
+import { CameraCollision, CameraController } from '../Camera.js';
 import * as UI from '../ui.js';
 import { GfxrAttachmentClearDescriptor, GfxrAttachmentSlot } from '../gfx/render/GfxRenderGraph.js';
 import { GfxRenderInstList } from '../gfx/render/GfxRenderInstManager.js';
+import { TriangleMeshCameraCollision } from '../CameraCollisionMesh.js';
 
 const pathBase = `ZeldaOcarinaOfTime`;
 
@@ -23,6 +24,7 @@ class ZelviewRenderer implements Viewer.SceneGfx {
 
     public renderHelper: GfxRenderHelper;
     private renderInstListMain = new GfxRenderInstList();
+    private cameraCollision = new TriangleMeshCameraCollision();
 
     constructor(device: GfxDevice, private zelview: ZELVIEW0) {
         this.renderHelper = new GfxRenderHelper(device);
@@ -46,6 +48,32 @@ class ZelviewRenderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(16/60);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision.meshes.length === 0)
+            this.addCameraCollisionMeshes();
+        return this.cameraCollision;
+    }
+
+    private addCameraCollisionMeshes(): void {
+        for (const meshRenderer of this.meshRenderers) {
+            if (meshRenderer.isSkybox)
+                continue;
+            const meshData = meshRenderer.getMeshData();
+            const vertices = new Float32Array(meshData.mesh.sharedOutput.vertices.length * 3);
+            for (let i = 0; i < meshData.mesh.sharedOutput.vertices.length; i++) {
+                const vertex = meshData.mesh.sharedOutput.vertices[i];
+                vertices[i * 3 + 0] = vertex.x;
+                vertices[i * 3 + 1] = vertex.y;
+                vertices[i * 3 + 2] = vertex.z;
+            }
+            const output = meshData.mesh.rspOutput;
+            if (output === null)
+                continue;
+            for (const drawCall of output.drawCalls)
+                this.cameraCollision.addMesh({ vertices, indices: meshData.mesh.sharedOutput.indices.slice(drawCall.firstIndex, drawCall.firstIndex + drawCall.indexCount) });
+        }
     }
 
     private prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {

@@ -4,22 +4,22 @@ import { BasicGXRendererHelper, calcLODBias, ColorKind, createInputLayout, DrawP
 import * as TPL from './tpl.js';
 import { AnimationEntry, Batch, bindMaterialAnimator, bindMeshAnimator, CollisionFlags, DrawModeFlags, Material, MaterialAnimator, MaterialLayer, MeshAnimator, Sampler, SceneGraphNode, SceneGraphPart, TTYDWorld } from './world.js';
 
-import { mat4, ReadonlyMat4 } from 'gl-matrix';
+import { mat4, ReadonlyMat4, ReadonlyVec3, vec3 } from 'gl-matrix';
 import AnimationController from '../AnimationController.js';
-import { computeViewSpaceDepthFromWorldSpaceAABB } from '../Camera.js';
+import { CameraCollision, computeViewSpaceDepthFromWorldSpaceAABB } from '../Camera.js';
 import { Color, colorCopy, colorFromRGBA, colorNewCopy, White } from '../Color.js';
 import { AABB } from '../Geometry.js';
 import { GfxBufferCoalescerCombo, GfxCoalescedBuffersCombo } from '../gfx/helpers/BufferHelpers.js';
 import { projectionMatrixConvertClipSpaceNearZ } from '../gfx/helpers/ProjectionHelpers.js';
 import { reverseDepthForDepthOffset } from '../gfx/helpers/ReversedDepthHelpers.js';
 import { fillVec4 } from '../gfx/helpers/UniformBufferHelpers.js';
-import { GfxBindingLayoutDescriptor, GfxClipSpaceNearZ, GfxCullMode, GfxDevice, GfxInputLayout, GfxMegaStateDescriptor, GfxMipFilterMode, GfxProgram, GfxSampler, GfxTexFilterMode } from '../gfx/platform/GfxPlatform.js';
+import { GfxBindingLayoutDescriptor, GfxClipSpaceNearZ, GfxCullMode, GfxDevice, GfxFormat, GfxInputLayout, GfxMegaStateDescriptor, GfxMipFilterMode, GfxProgram, GfxSampler, GfxTexFilterMode } from '../gfx/platform/GfxPlatform.js';
 import { GfxRenderCache } from '../gfx/render/GfxRenderCache.js';
 import { GfxRendererLayer, GfxRenderInst, GfxRenderInstManager, makeSortKey, makeSortKeyOpaque, setSortKeyDepth } from '../gfx/render/GfxRenderInstManager.js';
 import * as GX from '../gx/gx_enum.js';
 import { GX_Program, GXMaterialHacks } from '../gx/gx_material.js';
 import { GXMaterialBuilder } from '../gx/GXMaterialBuilder.js';
-import { computeModelMatrixT, MathConstants, scaleMatrix } from '../MathHelpers.js';
+import { computeModelMatrixT, MathConstants, rayTriangleIntersect, scaleMatrix } from '../MathHelpers.js';
 import { DeviceProgram } from '../Program.js';
 import * as UI from '../ui.js';
 import { assert, nArray, setBitFlagEnabled } from '../util.js';
@@ -524,7 +524,7 @@ export class MOBJ {
     }
 }
 
-export class WorldRenderer extends BasicGXRendererHelper {
+export class WorldRenderer extends BasicGXRendererHelper implements Viewer.SceneGfx, CameraCollision {
     public name: string;
 
     private bufferCoalescer: GfxBufferCoalescerCombo;
@@ -534,6 +534,7 @@ export class WorldRenderer extends BasicGXRendererHelper {
     private materialInstances: MaterialInstance[] = [];
     private rootNode: NodeInstance;
     private rootMatrix: mat4 = mat4.create();
+    private cameraCollisionRoot: NodeInstance | null = null;
 
     private backgroundRenderer: BackgroundBillboardRenderer | null = null;
     private animationController = new AnimationController(60);
@@ -570,6 +571,66 @@ export class WorldRenderer extends BasicGXRendererHelper {
 
     public getMapObj(name: string): NodeInstance | null {
         return this.rootNode.getMapObj(name);
+    }
+
+    private collisionDirection = vec3.create();
+    private collisionVertex0 = vec3.create();
+    private collisionVertex1 = vec3.create();
+    private collisionVertex2 = vec3.create();
+
+    public getCameraCollision(): CameraCollision {
+        return this;
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        if (this.cameraCollisionRoot === null)
+            return false;
+
+        this.rootNode.updateModelMatrix(this.rootMatrix);
+        this.cameraCollisionRoot.updateModelMatrix(this.rootNode.modelMatrix);
+        vec3.sub(this.collisionDirection, p1, p0);
+        return this.lineCheckNode(this.cameraCollisionRoot, p0, this.collisionDirection);
+    }
+
+    private lineCheckNode(node: NodeInstance, p0: ReadonlyVec3, direction: ReadonlyVec3): boolean {
+        for (let i = 0; i < node.children.length; i++)
+            node.children[i].updateModelMatrix(node.modelMatrix);
+
+        for (let i = 0; i < node.node.parts.length; i++) {
+            const batch = node.node.parts[i].batch;
+            const layout = batch.loadedVertexLayout;
+            const data = batch.loadedVertexData;
+            assert(layout.vertexAttributeFormats[GX.Attr.POS] === GfxFormat.F32_RGB);
+
+            const stride = layout.vertexBufferStrides[0] / 4;
+            const positionOffset = layout.vertexAttributeOffsets[GX.Attr.POS] / 4;
+            const vertices = new Float32Array(data.vertexBuffers[0]);
+            const indices = new Uint16Array(data.indexData);
+
+            for (let j = 0; j < data.draws[0].indexCount; j += 3) {
+                const i0 = indices[data.draws[0].indexOffset + j + 0] * stride + positionOffset;
+                const i1 = indices[data.draws[0].indexOffset + j + 1] * stride + positionOffset;
+                const i2 = indices[data.draws[0].indexOffset + j + 2] * stride + positionOffset;
+
+                vec3.set(this.collisionVertex0, vertices[i0 + 0], vertices[i0 + 1], vertices[i0 + 2]);
+                vec3.set(this.collisionVertex1, vertices[i1 + 0], vertices[i1 + 1], vertices[i1 + 2]);
+                vec3.set(this.collisionVertex2, vertices[i2 + 0], vertices[i2 + 1], vertices[i2 + 2]);
+                vec3.transformMat4(this.collisionVertex0, this.collisionVertex0, node.modelMatrix);
+                vec3.transformMat4(this.collisionVertex1, this.collisionVertex1, node.modelMatrix);
+                vec3.transformMat4(this.collisionVertex2, this.collisionVertex2, node.modelMatrix);
+
+                const t = rayTriangleIntersect(null, p0, direction, this.collisionVertex0, this.collisionVertex1, this.collisionVertex2);
+                const tFlipped = t > 0.0 ? t : rayTriangleIntersect(null, p0, direction, this.collisionVertex0, this.collisionVertex2, this.collisionVertex1);
+                if (tFlipped > 0.0 && tFlipped <= 1.0)
+                    return true;
+            }
+        }
+
+        for (let i = 0; i < node.children.length; i++)
+            if (this.lineCheckNode(node.children[i], p0, direction))
+                return true;
+
+        return false;
     }
 
     public playAllAnimations(): void {
@@ -744,6 +805,7 @@ export class WorldRenderer extends BasicGXRendererHelper {
         this.bufferCoalescer = loadedDataCoalescerComboGfx(device, this.batches.map((batch) => batch.loadedVertexData));
 
         this.rootNode = this.translateSceneGraph(rootNode);
+        this.cameraCollisionRoot = this.rootNode.children.find((node) => node.node.nameStr === d.information.aNodeStr) ?? null;
 
         for (let i = 0; i < this.rootNode.children.length; i++) {
             const nodeInstance = this.rootNode.children[i];

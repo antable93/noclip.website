@@ -17,6 +17,7 @@ import { GfxRenderInstManager } from "../gfx/render/GfxRenderInstManager.js";
 import { Panel, Slider } from "../ui.js";
 import { F3DDKR_Program } from "./F3DDKR_Program.js";
 import { fillMatrix4x4 } from "../gfx/helpers/UniformBufferHelpers.js";
+import { StaticCameraCollision } from "../Camera.js";
 
 export class DkrLevel {
     private headerData: Uint8Array;
@@ -206,6 +207,10 @@ export class DkrLevel {
 
     public getClearColor(): Color {
         return this.clearColor;
+    }
+
+    public addToCameraCollision(dst: StaticCameraCollision): boolean {
+        return this.model.addToCameraCollision(dst);
     }
 
     public addScrollerFromTexScroll(texIndex: number, scrollU: number, scrollV: number): void {

@@ -14,7 +14,8 @@ import { GfxRenderHelper } from '../gfx/render/GfxRenderHelper.js';
 import { makeSortKey, GfxRendererLayer, GfxRenderInstList } from '../gfx/render/GfxRenderInstManager.js';
 import { GfxRenderCache } from '../gfx/render/GfxRenderCache.js';
 import ArrayBufferSlice from '../ArrayBufferSlice.js';
-import { CameraController } from '../Camera.js';
+import { CameraCollision, CameraController } from '../Camera.js';
+import { StaticCameraCollision } from '../Camera.js';
 import { hexzero, assertExists } from '../util.js';
 import { DataFetcher, AbortedCallback } from '../DataFetcher.js';
 import { MathConstants, computeModelMatrixSRT } from '../MathHelpers.js';
@@ -28,6 +29,7 @@ const pathBase = `BanjoTooie`;
 class BTRenderer implements Viewer.SceneGfx {
     public geoRenderers: GeometryRenderer[] = [];
     public geoDatas: RenderData[] = [];
+    private cameraCollision: StaticCameraCollision | null = null;
 
     public renderHelper: GfxRenderHelper;
     public renderInstListSky = new GfxRenderInstList();
@@ -39,6 +41,15 @@ class BTRenderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(30 / 60);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            for (let i = 0; i < this.geoRenderers.length; i++)
+                this.geoRenderers[i].addToCameraCollision(this.cameraCollision);
+        }
+        return this.cameraCollision;
     }
 
     public createPanels(): UI.Panel[] {

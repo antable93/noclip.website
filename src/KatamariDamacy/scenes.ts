@@ -1,7 +1,7 @@
 
 import { mat4, vec3 } from 'gl-matrix';
 import ArrayBufferSlice from '../ArrayBufferSlice.js';
-import { Camera, CameraController } from '../Camera.js';
+import { Camera, CameraCollision, CameraController, StaticCameraCollision } from '../Camera.js';
 import { gsMemoryMapNew } from '../Common/PS2/GS.js';
 import { DataFetcher } from "../DataFetcher.js";
 import { drawWorldSpaceLine, getDebugOverlayCanvas2D } from '../DebugJunk.js';
@@ -165,7 +165,7 @@ export function fillSceneParamsData(d: Float32Array, camera: Camera, lightingInd
 const bindingLayouts: GfxBindingLayoutDescriptor[] = [{ numUniformBuffers: 2, numSamplers: 1 }];
 
 const tutorialScratch = vec3.create();
-class KatamariDamacyRenderer implements Viewer.SceneGfx {
+class KatamariDamacyRenderer implements Viewer.SceneGfx, CameraCollision {
     private currentAreaNo: number = 0;
     private sceneTexture = new GfxrTemporalTexture();
     public renderHelper: GfxRenderHelper;
@@ -182,6 +182,7 @@ class KatamariDamacyRenderer implements Viewer.SceneGfx {
     public sceneMoveSpeedMult = 8/60;
     public motionCache: Map<number, BIN.MotionParameters | null> | null;
     private drawPaths = false;
+    private collision = new StaticCameraCollision();
 
     private cameraGameState: CameraGameState = {zones: [], level: [], currZone: -1, area: -1, pos: vec3.create()};
 
@@ -196,6 +197,38 @@ class KatamariDamacyRenderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(this.sceneMoveSpeedMult);
+    }
+
+    public addAreaCollision(lists: BIN.CollisionList[]): void {
+        for (const list of lists) {
+            for (const group of list.groups) {
+                const vertexCount = group.vertices.length / 4;
+                const indices: number[] = [];
+                if (group.isTriStrip) {
+                    for (let i = 2; i < vertexCount; i++) {
+                        if (i & 1)
+                            indices.push(i - 1, i - 2, i);
+                        else
+                            indices.push(i - 2, i - 1, i);
+                    }
+                } else {
+                    for (let i = 0; i < vertexCount; i++)
+                        indices.push(i);
+                }
+                this.collision.addMesh(group.vertices, vertexCount, indices, {
+                    positionStride: 4,
+                    modelMatrix: katamariWorldSpaceToNoclipSpace,
+                });
+            }
+        }
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this;
+    }
+
+    public lineCheck(p0: vec3, p1: vec3): boolean {
+        return this.collision.lineCheck(p0, p1);
     }
 
     private drawPath(viewerInput: Viewer.ViewerRenderInput, n: Float32Array): void {
@@ -441,6 +474,8 @@ class KatamariLevelSceneDesc implements Viewer.SceneDesc {
             BIN.parseStageTextureBIN(stageTexBinData, gsMemoryMap);
             const stageModelBin = BIN.parseLevelModelBIN(stageModelBinData, gsMemoryMap, isTutorial, this.id);
             renderer.areaCollision.push(stageModelBin.collision);
+            for (const sectorCollision of stageModelBin.collision)
+                renderer.addAreaCollision(sectorCollision);
 
             const stageAreaRenderer = new StageAreaRenderer(stageAreaIndex);
 

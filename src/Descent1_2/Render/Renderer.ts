@@ -101,6 +101,10 @@ export class DescentRenderer implements Viewer.SceneGfx {
         c.setSceneMoveSpeedMult(0.016);
     }
 
+    public getCameraCollision() {
+        return this.mineMesh.cameraCollision;
+    }
+
     public createPanels(): UI.Panel[] {
         const renderHacksPanel = new UI.Panel();
         renderHacksPanel.customHeaderBackgroundColor = UI.COOL_BLUE_COLOR;

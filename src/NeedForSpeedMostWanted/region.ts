@@ -416,6 +416,15 @@ export interface NfsBoundingVolume {
     collectInstancesToRender: (collection: NfsInstance[], frustum: Frustum, fullyInside: boolean) => void;
 }
 
+export function visitCollisionInstances(volume: NfsBoundingVolume, visitor: (instance: NfsInstance) => void): void {
+    if (volume instanceof NfsBoundingVolumeGroup) {
+        for (const child of volume.children)
+            visitCollisionInstances(child, visitor);
+    } else if (volume instanceof NfsInstance) {
+        visitor(volume);
+    }
+}
+
 export class NfsBoundingVolumeGroup {
     public boundingBox: AABB;
     public children: NfsBoundingVolume[];
@@ -450,6 +459,7 @@ export class NfsInstance {
 
 export class NfsModel {
     public vertInfos: VertexInfo[];
+    public collisionData: { vertices: Float32Array, vertexOffset: number, vertexCount: number, byteStride: number, indices: Uint16Array }[] = [];
     public isHiddenModel: boolean = false;
     private vertexBuffers: GfxBuffer[] = [];
     private indexBuffer: GfxBuffer;
@@ -512,6 +522,13 @@ export class NfsModel {
             if(diffuseTexture === undefined)
                 continue;
             const textureMappings: NfsTexture[] = [diffuseTexture];
+            const vertexBufferData = meshDataNode.children[3 + vertexListIndex].dataBuffer;
+            const vertices = vertexBufferData.createTypedArray(Float32Array);
+            const indexData = meshDataNode.children[2].dataView;
+            const indices = new Uint16Array(indexCount);
+            for (let index = 0; index < indexCount; index++)
+                indices[index] = indexData.getUint16(indexOffset * 2 + index * 2, true);
+            this.collisionData.push({ vertices, vertexOffset, vertexCount, byteStride, indices });
 
             const vertAttDesc: GfxVertexAttributeDescriptor[] = [
                 {location: 0, format: GfxFormat.F32_RGB, bufferByteOffset:0, bufferIndex:0},                            // position

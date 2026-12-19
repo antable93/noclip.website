@@ -2081,6 +2081,30 @@ export class BSPFile {
         }
     }
 
+    private lineCheckNode(p0: ReadonlyVec3, p1: ReadonlyVec3, nodeid: number): boolean {
+        if (nodeid < 0)
+            return !!(this.leaflist[-nodeid - 1].contents & BSPLeafContents.Solid);
+
+        const node = this.nodelist[nodeid];
+        const d0 = node.plane.distanceVec3(p0);
+        const d1 = node.plane.distanceVec3(p1);
+        if (d0 >= 0 && d1 >= 0)
+            return this.lineCheckNode(p0, p1, node.child0);
+        if (d0 <= 0 && d1 <= 0)
+            return this.lineCheckNode(p0, p1, node.child1);
+
+        const split = vec3.create();
+        vec3.lerp(split, p0, p1, d0 / (d0 - d1));
+        if (d0 >= 0)
+            return this.lineCheckNode(p0, split, node.child0) || this.lineCheckNode(split, p1, node.child1);
+        return this.lineCheckNode(p0, split, node.child1) || this.lineCheckNode(split, p1, node.child0);
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3, modelIndex = 0): boolean {
+        const model = this.models[modelIndex];
+        return model !== undefined && this.lineCheckNode(p0, p1, model.headnode);
+    }
+
     public queryAABB(aabb: AABB, callback: QueryLeafCallback, nodeid = 0): boolean {
         if (nodeid < 0) {
             const leafidx = -nodeid - 1;

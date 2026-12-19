@@ -1,5 +1,5 @@
 
-import { mat4, ReadonlyVec4, vec4, vec3 } from "gl-matrix";
+import { mat4, ReadonlyVec3, ReadonlyVec4, vec4, vec3 } from "gl-matrix";
 import ArrayBufferSlice from "../../ArrayBufferSlice.js";
 import { AABB } from "../../Geometry.js";
 import { convertToTrianglesRange, getTriangleIndexCountForTopologyIndexCount, GfxTopology } from "../../gfx/helpers/TopologyHelpers.js";
@@ -53,6 +53,17 @@ export interface Model {
     bbox: AABB;
     headnode: number[];
     surfaces: number[];
+}
+
+interface CollisionPlane {
+    normal: vec3;
+    distance: number;
+}
+
+interface ClipNode {
+    plane: number;
+    child0: number;
+    child1: number;
 }
 
 export interface Surface {
@@ -142,6 +153,8 @@ export class BSPFile {
     public surfaces: Surface[] = [];
     public extraTexData: ArrayBufferSlice[] = [];
     public lightmapPackerPage = new LightmapPackerPage(2048, 2048);
+    private collisionPlanes: CollisionPlane[] = [];
+    private clipNodes: ClipNode[] = [];
 
     constructor(buffer: ArrayBufferSlice) {
         const view = buffer.createDataView();
@@ -169,6 +182,27 @@ export class BSPFile {
         }
 
         const texinfoa: Texinfo[] = [];
+
+        const planes = getLumpData(LumpType.PLANES).createDataView();
+        for (let offs = 0; offs < planes.byteLength; offs += 0x14) {
+            this.collisionPlanes.push({
+                normal: vec3.fromValues(
+                    planes.getFloat32(offs + 0x00, true),
+                    planes.getFloat32(offs + 0x04, true),
+                    planes.getFloat32(offs + 0x08, true),
+                ),
+                distance: planes.getFloat32(offs + 0x0C, true),
+            });
+        }
+
+        const clipNodesData = getLumpData(LumpType.CLIPNODES).createDataView();
+        for (let offs = 0; offs < clipNodesData.byteLength; offs += 0x08) {
+            this.clipNodes.push({
+                plane: clipNodesData.getUint32(offs + 0x00, true),
+                child0: clipNodesData.getInt16(offs + 0x04, true),
+                child1: clipNodesData.getInt16(offs + 0x06, true),
+            });
+        }
 
         const texinfo = getLumpData(LumpType.TEXINFO).createDataView();
         const texinfoCount = texinfo.byteLength / 0x28;
@@ -397,6 +431,42 @@ export class BSPFile {
 
         this.vertexData = vertexData.buffer as ArrayBuffer;
         this.indexData = indexData.buffer as ArrayBuffer;
+    }
+
+    private lineCheckClipNode(p0: ReadonlyVec3, p1: ReadonlyVec3, nodeIndex: number): boolean {
+        if (nodeIndex < 0)
+            return nodeIndex === -2;
+
+        const node = this.clipNodes[nodeIndex];
+        if (node === undefined)
+            return false;
+        const plane = this.collisionPlanes[node.plane];
+        if (plane === undefined)
+            return false;
+
+        const d0 = vec3.dot(plane.normal, p0) - plane.distance;
+        const d1 = vec3.dot(plane.normal, p1) - plane.distance;
+        if (d0 >= 0 && d1 >= 0)
+            return this.lineCheckClipNode(p0, p1, node.child0);
+        if (d0 <= 0 && d1 <= 0)
+            return this.lineCheckClipNode(p0, p1, node.child1);
+
+        const split = vec3.create();
+        const t = d0 / (d0 - d1);
+        vec3.lerp(split, p0, p1, t);
+        if (d0 >= 0)
+            return this.lineCheckClipNode(p0, split, node.child0) || this.lineCheckClipNode(split, p1, node.child1);
+        return this.lineCheckClipNode(p0, split, node.child1) || this.lineCheckClipNode(split, p1, node.child0);
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3, modelIndex = 0): boolean {
+        const model = this.models[modelIndex];
+        if (model === undefined)
+            return false;
+
+        // Hull 1 is the game/player collision hull.
+        const headNode = model.headnode[1];
+        return headNode !== undefined && this.lineCheckClipNode(p0, p1, headNode);
     }
 
     public getWadList(): string[] {

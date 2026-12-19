@@ -1,6 +1,7 @@
 import * as Viewer from '../viewer.js';
 
-import { CameraController } from '../Camera.js';
+import { CameraCollision, CameraController } from '../Camera.js';
+import { StaticCameraCollision } from '../Camera.js';
 import { colorNewFromRGBA } from "../Color.js";
 import { SceneContext } from '../SceneBase.js';
 import { makeAttachmentClearDescriptor, makeBackbufferDescSimple } from '../gfx/helpers/RenderGraphHelpers.js';
@@ -29,6 +30,8 @@ class DKRRenderer implements Viewer.SceneGfx {
     private hasStarted = false;
 
     private level: DkrLevel | null = null;
+    private cameraCollision = new StaticCameraCollision();
+    private cameraCollisionReady = false;
 
     constructor(device: GfxDevice) {
         this.renderHelper = new GfxRenderHelper(device);
@@ -40,6 +43,18 @@ class DKRRenderer implements Viewer.SceneGfx {
 
     public setLevel(level: DkrLevel) {
         this.level = level;
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return {
+            lineCheck: (p0, p1) => {
+                // DKR texture batches are assembled asynchronously. Rebuild once the
+                // level has reported its first triangles.
+                if (!this.cameraCollisionReady && this.level !== null)
+                    this.cameraCollisionReady = this.level.addToCameraCollision(this.cameraCollision);
+                return this.cameraCollision.lineCheck(p0, p1);
+            },
+        };
     }
 
     private prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {

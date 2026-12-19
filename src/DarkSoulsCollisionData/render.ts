@@ -1,5 +1,5 @@
 
-import { vec3 } from 'gl-matrix';
+import { ReadonlyVec3, vec3 } from 'gl-matrix';
 
 import { DeviceProgram } from '../Program.js';
 import * as Viewer from '../viewer.js';
@@ -11,10 +11,11 @@ import { fillColor, fillMatrix4x3, fillMatrix4x4 } from '../gfx/helpers/UniformB
 import { makeBackbufferDescSimple, standardFullClearRenderPassDescriptor } from '../gfx/helpers/RenderGraphHelpers.js';
 import { GfxRenderHelper } from '../gfx/render/GfxRenderHelper.js';
 import { GfxRenderInstList, GfxRenderInstManager } from '../gfx/render/GfxRenderInstManager.js';
-import { CameraController } from '../Camera.js';
+import { CameraCollision, CameraController } from '../Camera.js';
 import { GfxrAttachmentSlot } from '../gfx/render/GfxRenderGraph.js';
 import { GfxShaderLibrary } from '../gfx/helpers/GfxShaderLibrary.js';
 import { createBufferFromData } from '../gfx/helpers/BufferHelpers.js';
+import { rayTriangleIntersect } from '../MathHelpers.js';
 
 class IVProgram extends DeviceProgram {
     public static a_Position = 0;
@@ -67,6 +68,12 @@ class Chunk {
     public nrmBuffer: GfxBuffer;
     public vertexBufferDescriptors: GfxVertexBufferDescriptor[];
     private visible = true;
+    public minX = Infinity;
+    public minY = Infinity;
+    public minZ = Infinity;
+    public maxX = -Infinity;
+    public maxY = -Infinity;
+    public maxZ = -Infinity;
 
     constructor(device: GfxDevice, public chunk: IV.Chunk, private inputLayout: GfxInputLayout) {
         // Run through our data, calculate normals and such.
@@ -74,6 +81,15 @@ class Chunk {
 
         const posData = new Float32Array(chunk.indexData.length * 3);
         const nrmData = new Float32Array(chunk.indexData.length * 3);
+
+        for (let i = 0; i < chunk.positionData.length; i += 3) {
+            this.minX = Math.min(this.minX, chunk.positionData[i + 0]);
+            this.minY = Math.min(this.minY, chunk.positionData[i + 1]);
+            this.minZ = Math.min(this.minZ, chunk.positionData[i + 2]);
+            this.maxX = Math.max(this.maxX, chunk.positionData[i + 0]);
+            this.maxY = Math.max(this.maxY, chunk.positionData[i + 1]);
+            this.maxZ = Math.max(this.maxZ, chunk.positionData[i + 2]);
+        }
 
         for (let i = 0; i < chunk.indexData.length; i += 3) {
             const i0 = chunk.indexData[i + 0];
@@ -145,7 +161,7 @@ export class IVRenderer {
     public visible: boolean = true;
     public name: string;
 
-    private chunks: Chunk[];
+    public chunks: Chunk[];
 
     constructor(device: GfxDevice, public iv: IV.IV, inputLayout: GfxInputLayout) {
         this.name = iv.name;
@@ -212,6 +228,63 @@ export class Scene implements Viewer.SceneGfx {
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(16/60);
     }
+
+    private collisionStart = vec3.create();
+    private collisionDirection = vec3.create();
+    private collisionVertex0 = vec3.create();
+    private collisionVertex1 = vec3.create();
+    private collisionVertex2 = vec3.create();
+
+    public getCameraCollision(): CameraCollision {
+        return { lineCheck: this.lineCheck };
+    }
+
+    private lineCheck = (p0: ReadonlyVec3, p1: ReadonlyVec3): boolean => {
+        vec3.scale(this.collisionStart, p0, 1 / 20);
+        vec3.scaleAndAdd(this.collisionDirection, p1, p0, -1);
+        vec3.scale(this.collisionDirection, this.collisionDirection, 1 / 20);
+        const segmentEndX = this.collisionStart[0] + this.collisionDirection[0];
+        const segmentEndY = this.collisionStart[1] + this.collisionDirection[1];
+        const segmentEndZ = this.collisionStart[2] + this.collisionDirection[2];
+        const segmentMinX = Math.min(this.collisionStart[0], segmentEndX);
+        const segmentMinY = Math.min(this.collisionStart[1], segmentEndY);
+        const segmentMinZ = Math.min(this.collisionStart[2], segmentEndZ);
+        const segmentMaxX = Math.max(this.collisionStart[0], segmentEndX);
+        const segmentMaxY = Math.max(this.collisionStart[1], segmentEndY);
+        const segmentMaxZ = Math.max(this.collisionStart[2], segmentEndZ);
+
+        for (let i = 0; i < this.ivRenderers.length; i++) {
+            const renderer = this.ivRenderers[i];
+            if (!renderer.visible)
+                continue;
+
+            for (let j = 0; j < renderer.iv.chunks.length; j++) {
+                const bounds = renderer.chunks[j];
+                if (segmentMaxX < bounds.minX || segmentMinX > bounds.maxX ||
+                    segmentMaxY < bounds.minY || segmentMinY > bounds.maxY ||
+                    segmentMaxZ < bounds.minZ || segmentMinZ > bounds.maxZ)
+                    continue;
+
+                const chunk = renderer.iv.chunks[j];
+                for (let k = 0; k < chunk.indexData.length; k += 3) {
+                    const i0 = chunk.indexData[k + 0] * 3;
+                    const i1 = chunk.indexData[k + 1] * 3;
+                    const i2 = chunk.indexData[k + 2] * 3;
+
+                    vec3.set(this.collisionVertex0, chunk.positionData[i0], chunk.positionData[i0 + 1], chunk.positionData[i0 + 2]);
+                    vec3.set(this.collisionVertex1, chunk.positionData[i1], chunk.positionData[i1 + 1], chunk.positionData[i1 + 2]);
+                    vec3.set(this.collisionVertex2, chunk.positionData[i2], chunk.positionData[i2 + 1], chunk.positionData[i2 + 2]);
+
+                    const t = rayTriangleIntersect(null, this.collisionStart, this.collisionDirection, this.collisionVertex0, this.collisionVertex1, this.collisionVertex2);
+                    const tFlipped = t > 0.0 ? t : rayTriangleIntersect(null, this.collisionStart, this.collisionDirection, this.collisionVertex0, this.collisionVertex2, this.collisionVertex1);
+                    if (tFlipped > 0.0 && tFlipped <= 1.0)
+                        return true;
+                }
+            }
+        }
+
+        return false;
+    };
 
     private prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {
         const template = this.renderHelper.pushTemplateRenderInst();

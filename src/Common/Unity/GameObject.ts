@@ -12,6 +12,26 @@ import { AssetFile, AssetLocation, AssetObjectData, UnityAssetResourceType, Unit
 import { rust } from "../../rustlib.js";
 import { UnityMeshRenderer, UnityVec3, UnityQuaternion, UnityTransform, UnityPPtr, UnityGameObject, UnityMeshFilter, UnityAssetFileObject, UnityVersion } from "noclip-rust-support";
 import { AABB } from "../../Geometry.js";
+import { CameraCollision, StaticCameraCollision } from "../../Camera.js";
+
+export interface UnityCameraCollisionDiagnostics {
+    rendererCount: number;
+    collidableRendererCount: number;
+    triangleCount: number;
+    excludedObjects: string[];
+    unsupportedAssets: Array<{ name: string, reason: string }>;
+}
+
+const excludedCameraCollisionObject = /(^|[^a-z0-9])(actors?|characters?|players?|enemies|enemy|npc|sky|skybox|clouds?|particles?|effects?|vfx|fx|triggers?|cameras?)($|[^a-z0-9])/i;
+
+function isExcludedCameraCollisionObject(gameObject: GameObject): boolean {
+    const transform = gameObject.getComponent(Transform);
+    for (let parent = transform; parent !== null; parent = parent.parent) {
+        if (excludedCameraCollisionObject.test(parent.gameObject.name))
+            return true;
+    }
+    return false;
+}
 
 export abstract class UnityComponent {
     public async load(level: UnityLevel): Promise<void> {
@@ -156,7 +176,6 @@ export class MeshRenderer extends UnityComponent {
     private visible = true;
     private modelMatrix = mat4.create();
     private materials: (UnityMaterialInstance | null)[];
-
     constructor(level: UnityLevel, public gameObject: GameObject, private header: UnityMeshRenderer) {
         super();
         this.visible = header.enabled > 0;
@@ -239,6 +258,52 @@ export class MeshRenderer extends UnityComponent {
         }
 
         renderInstManager.popTemplate();
+    }
+
+    public isCameraCollisionCandidate(): boolean {
+        return this.visible && this.gameObject.isVisible() && !isExcludedCameraCollisionObject(this.gameObject);
+    }
+
+    public addCameraCollisionMesh(collision: StaticCameraCollision, diagnostics: UnityCameraCollisionDiagnostics): void {
+        if (!this.isCameraCollisionCandidate())
+            return;
+
+        const mesh = this.gameObject.getComponent(MeshFilter)?.meshData;
+        if (mesh === null || mesh === undefined)
+            return;
+        if (mesh.cpuPositions === null || mesh.cpuIndices === null) {
+            if (mesh.cpuUnsupportedReason !== null)
+                diagnostics.unsupportedAssets.push({ name: mesh.name, reason: mesh.cpuUnsupportedReason });
+            return;
+        }
+
+        const modelMatrix = this.staticBatchSubmeshCount > 0 ?
+            noclipSpaceFromUnitySpace :
+            assertExists(this.gameObject.getComponent(Transform)).modelMatrix;
+        const submeshStart = this.staticBatchSubmeshStart;
+        const submeshCount = this.staticBatchSubmeshCount !== 0 ? this.staticBatchSubmeshCount : mesh.submeshes.length;
+        let added = false;
+        for (let i = 0; i < submeshCount; i++) {
+            const submesh = mesh.submeshes[submeshStart + i];
+            if (submesh === undefined)
+                continue;
+            if (submesh.topology !== 0) {
+                diagnostics.unsupportedAssets.push({ name: mesh.name, reason: `submesh topology ${submesh.topology} is not triangular` });
+                continue;
+            }
+            const indexCount = submesh.index_count - submesh.index_count % 3;
+            if (indexCount === 0)
+                continue;
+            collision.addMesh(mesh.cpuPositions, mesh.cpuPositions.length / 3, mesh.cpuIndices, {
+                indexOffset: submesh.first_byte / mesh.indexBufferStride,
+                indexCount,
+                modelMatrix,
+            });
+            diagnostics.triangleCount += indexCount / 3;
+            added = true;
+        }
+        if (added)
+            diagnostics.collidableRendererCount++;
     }
 
     public override destroy(device: GfxDevice): void {
@@ -407,6 +472,8 @@ class UnityLevel {
 export class UnityRuntime {
     public levels: UnityLevel[] = [];
     public materialFactory: UnityMaterialFactory;
+    public cameraCollision: StaticCameraCollision | null = null;
+    private cameraCollisionDiagnostics: UnityCameraCollisionDiagnostics | null = null;
 
     constructor(public context: SceneContext, public assetSystem: UnityAssetSystem, public version: UnityVersion) {
     }
@@ -429,6 +496,29 @@ export class UnityRuntime {
         return this.levels.flatMap((level) => {
             return level.getComponents(constructor);
         });
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            const renderers = this.getComponents(MeshRenderer);
+            this.cameraCollisionDiagnostics = {
+                rendererCount: renderers.length,
+                collidableRendererCount: 0,
+                triangleCount: 0,
+                excludedObjects: renderers.filter((renderer) => !renderer.isCameraCollisionCandidate()).map((renderer) => renderer.gameObject.name),
+                unsupportedAssets: [],
+            };
+            for (const renderer of renderers)
+                renderer.addCameraCollisionMesh(this.cameraCollision, this.cameraCollisionDiagnostics);
+            const unsupported = new Map(this.cameraCollisionDiagnostics.unsupportedAssets.map((asset) => [`${asset.name}: ${asset.reason}`, asset]));
+            this.cameraCollisionDiagnostics.unsupportedAssets = Array.from(unsupported.values());
+        }
+        return this.cameraCollision;
+    }
+
+    public getCameraCollisionDiagnostics(): UnityCameraCollisionDiagnostics | null {
+        return this.cameraCollisionDiagnostics;
     }
 
     public destroy(device: GfxDevice): void {

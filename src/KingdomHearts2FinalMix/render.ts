@@ -17,6 +17,7 @@ import { GfxrAttachmentSlot } from '../gfx/render/GfxRenderGraph.js';
 import { GfxRenderCache } from '../gfx/render/GfxRenderCache.js';
 import { GfxShaderLibrary } from '../gfx/helpers/GfxShaderLibrary.js';
 import { createBufferFromData } from '../gfx/helpers/BufferHelpers.js';
+import { CameraCollision, StaticCameraCollision } from '../Camera.js';
 
 class KingdomHeartsIIProgram extends DeviceProgram {
     public static a_Position = 0;
@@ -684,6 +685,7 @@ export class KingdomHeartsIIRenderer implements Viewer.SceneGfx {
     private mapRenderer: SceneRenderer;
     private mapData: MapData;
     public textureHolder: TextureHolder;
+    private cameraCollision = new StaticCameraCollision();
 
     constructor(device: GfxDevice, map: MAP.KingdomHeartsIIMap) {
         this.renderHelper = new GfxRenderHelper(device);
@@ -692,6 +694,19 @@ export class KingdomHeartsIIRenderer implements Viewer.SceneGfx {
         this.mapRenderer = new SceneRenderer(device, this.mapData, this.mapData.drawCalls);
 
         this.textureHolder = new FakeTextureHolder(this.mapData.viewerTextures);
+
+        for (const mesh of map.mapGroup.meshes) {
+            if (mesh.vtx.length === 0 || mesh.ind.length === 0)
+                continue;
+            const positions = new Float32Array(mesh.vtx.length * 3);
+            for (let i = 0; i < mesh.vtx.length; i++)
+                positions.set(mesh.vtx[i], i * 3);
+            this.cameraCollision.addMesh(positions, mesh.vtx.length, mesh.ind);
+        }
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this.cameraCollision;
     }
 
     public createPanels(): UI.Panel[] {

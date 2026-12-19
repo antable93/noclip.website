@@ -7,7 +7,7 @@ import * as UI from '../ui.js';
 
 import { ReadonlyVec3, mat4, vec3 } from 'gl-matrix';
 import ArrayBufferSlice from '../ArrayBufferSlice.js';
-import { CameraController } from '../Camera.js';
+import { CameraCollision, CameraController, StaticCameraCollision } from '../Camera.js';
 import { DataFetcher } from '../DataFetcher.js';
 import { AABB } from '../Geometry.js';
 import { SceneContext } from '../SceneBase.js';
@@ -282,6 +282,7 @@ export class PlatinumMapRenderer implements Viewer.SceneGfx {
     public lightSettings: LightSetting[] = lightSettingsArea0;
     public lightSetting: LightSetting = new LightSetting();
     public currentTime: number = 0;
+    private cameraCollision: StaticCameraCollision | null = null;
 
     // Time of day control
     private readonly maxTime: number = 24 * 60 * 30; // 43200
@@ -302,6 +303,15 @@ export class PlatinumMapRenderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(10);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            for (let i = 0; i < this.objectRenderers.length; i++)
+                this.objectRenderers[i].addToCameraCollision(this.cameraCollision);
+        }
+        return this.cameraCollision;
     }
 
     public createPanels(): UI.Panel[] {

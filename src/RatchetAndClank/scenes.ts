@@ -1,4 +1,4 @@
-import { mat4, quat, vec3 } from "gl-matrix";
+import { mat4, quat, ReadonlyVec3, vec3 } from "gl-matrix";
 import { makeBackbufferDescSimple, standardFullClearRenderPassDescriptor } from "../gfx/helpers/RenderGraphHelpers";
 import { fillMatrix4x4, fillVec3v, fillVec4 } from "../gfx/helpers/UniformBufferHelpers";
 import { GfxBlendFactor, GfxBlendMode, GfxChannelWriteMask, GfxCullMode, GfxDevice, GfxMipFilterMode, GfxSampler, GfxSamplerBinding, GfxTexFilterMode, GfxTexture, GfxWrapMode } from "../gfx/platform/GfxPlatform";
@@ -10,7 +10,7 @@ import { SceneGfx, ViewerRenderInput } from "../viewer";
 import * as UI from "../ui";
 import { FakeTextureHolder } from "../TextureHolder";
 import { TieGeometry, TieProgram, TieRenderer } from "./render-tie";
-import { CameraController } from "../Camera";
+import { CameraCollision, CameraController, StaticCameraCollision } from "../Camera";
 import { LevelResources, load, loadFilesFromNetwork } from "./loader";
 import { createMegaBuffer, MegaBuffer, noclipSpaceFromRatchetSpace, lineChainToLineSegments, GN } from "./utils";
 import { TfragGeometry, TfragRenderer } from "./render-tfrag";
@@ -26,8 +26,9 @@ import { MobyGeometry, MobyRenderer } from "./render-moby";
 
 const pathBase = (gn: GN) => `RatchetAndClank${gn}`;
 
-class RatchetAndClankScene implements SceneGfx {
+class RatchetAndClankScene implements SceneGfx, CameraCollision {
     private renderHelper: GfxRenderHelper;
+    private cameraCollision: StaticCameraCollision | null = null;
 
     private renderInstList = new GfxRenderInstList();
 
@@ -173,6 +174,21 @@ class RatchetAndClankScene implements SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(1 / 400);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this;
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        if (this.cameraCollision === null) {
+            const collisionGeometry = this.getOrCreateCollisionGeometry();
+            if (collisionGeometry === null)
+                return false;
+            this.cameraCollision = new StaticCameraCollision();
+            collisionGeometry.addToCameraCollision(this.cameraCollision);
+        }
+        return this.cameraCollision.lineCheck(p0, p1);
     }
 
     getOrCreateTfragGeometry(): TfragGeometry | null {

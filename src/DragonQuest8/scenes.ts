@@ -1,6 +1,6 @@
 
 import { mat4, vec3 } from "gl-matrix";
-import { CameraController } from '../Camera.js';
+import { CameraCollision, CameraController, StaticCameraCollision } from '../Camera.js';
 import { colorNewFromRGBA } from "../Color.js";
 import { SceneContext } from '../SceneBase.js';
 import { FakeTextureHolder, TextureHolder } from '../TextureHolder.js';
@@ -38,6 +38,7 @@ export class DQ8Renderer implements Viewer.SceneGfx {
     // Time of day control
     private timeOfDayPanel: UI.TimeOfDayPanel | null = null;
     private useDynamicTime: boolean = true;
+    private cameraCollision: StaticCameraCollision | null = null;
 
     constructor(device: GfxDevice, public textureHolder: TextureHolder, public sceneDesc: SceneDesc, public texNameToTextureData: Map<string, IMG.TextureData>) {
         this.renderHelper = new GfxRenderHelper(device);
@@ -45,6 +46,15 @@ export class DQ8Renderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(1 / 30);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            for (const map of this.MAPRenderers)
+                map.addCameraCollision(this.cameraCollision);
+        }
+        return this.cameraCollision;
     }
 
     public getRenderCache(): GfxRenderCache {

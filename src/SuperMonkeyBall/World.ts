@@ -1,4 +1,4 @@
-import { mat4 } from "gl-matrix";
+import { mat4, ReadonlyVec3, vec3 } from "gl-matrix";
 import { Color, TransparentBlack } from "../Color.js";
 import { GfxDevice } from "../gfx/platform/GfxPlatform.js";
 import { GfxRenderCache } from "../gfx/render/GfxRenderCache.js";
@@ -16,6 +16,8 @@ import { BgInfos, StageInfo } from "./StageInfo.js";
 import { MkbTime } from "./Utils.js";
 import { AnimGroup } from "./AnimGroup.js";
 import { Lighting } from "./Lighting.js";
+import { TriangleMeshCameraCollision } from "../CameraCollisionMesh.js";
+import { S16_TO_RADIANS } from "./Utils.js";
 
 // Immutable parsed stage definition
 export type StageData = {
@@ -47,6 +49,7 @@ export class World {
     private worldState: WorldState;
     private animGroups: AnimGroup[];
     private background: Background;
+    private cameraCollision = new TriangleMeshCameraCollision();
 
     constructor(device: GfxDevice, renderCache: GfxRenderCache, private stageData: StageData) {
         this.worldState = {
@@ -57,6 +60,28 @@ export class World {
         this.animGroups = stageData.stagedef.animGroups.map(
             (_, i) => new AnimGroup(this.worldState.modelCache, stageData, i)
         );
+        for (let i = 0; i < stageData.stagedef.animGroups.length; i++) {
+            const animGroupData = stageData.stagedef.animGroups[i];
+            const animGroup = this.animGroups[i];
+            const vertices: number[] = [];
+            const indices: number[] = [];
+            for (const tri of animGroupData.coliTris) {
+                const triMatrix = mat4.create();
+                mat4.fromZRotation(triMatrix, tri.rot[2] * S16_TO_RADIANS);
+                mat4.rotateY(triMatrix, triMatrix, tri.rot[1] * S16_TO_RADIANS);
+                mat4.rotateX(triMatrix, triMatrix, tri.rot[0] * S16_TO_RADIANS);
+                const base = vertices.length / 3;
+                for (const p of [[0, 0, 0], [tri.vert2[0], tri.vert2[1], 0], [tri.vert3[0], tri.vert3[1], 0]]) {
+                    const v = vec3.fromValues(p[0], p[1], p[2]);
+                    vec3.transformMat4(v, v, triMatrix);
+                    vec3.add(v, v, tri.pos);
+                    vertices.push(v[0], v[1], v[2]);
+                }
+                indices.push(base, base + 1, base + 2);
+            }
+            if (indices.length > 0)
+                this.cameraCollision.addMesh({ vertices: new Float32Array(vertices), indices, matrixForFrame: () => animGroup.getWorldFromAg() });
+        }
 
         const bgObjects: BgObjectInst[] = [];
         for (const bgObject of stageData.stagedef.bgObjects.concat(stageData.stagedef.fgObjects)) {
@@ -73,8 +98,13 @@ export class World {
         for (let i = 0; i < this.animGroups.length; i++) {
             this.animGroups[i].update(this.worldState);
         }
+
         this.background.update(this.worldState);
         this.worldState.lighting.update(viewerInput);
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        return this.cameraCollision.lineCheck(p0, p1);
     }
 
     public prepareToRender(ctx: RenderContext): void {

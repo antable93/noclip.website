@@ -14,6 +14,7 @@ import { computeModelMatrixSRT, MathConstants } from "../MathHelpers";
 import { AABB } from "../Geometry";
 import { Layer } from "../ui";
 import { computeViewSpaceDepthFromWorldSpaceAABB } from "../Camera";
+import { TriangleMeshCameraCollision } from "../CameraCollisionMesh";
 
 interface DrawCall {
     textureName: string;
@@ -119,6 +120,7 @@ export class CasperLevelRenderer {
     public showObjects: boolean = true;
     public cullMode: GfxCullMode = GfxCullMode.None;
     public meshLayers: Layer[] = [];
+    public cameraCollision = new TriangleMeshCameraCollision();
 
     constructor(cache: GfxRenderCache, private level: CapserLevel, private textures: Map<string, CasperTexture>, meshes: Map<string, CasperMesh>, private objInstances: CasperObjectInstance[]) {
         if (BACK_CULL_LEVELS.includes(this.level.number)) {
@@ -126,6 +128,7 @@ export class CasperLevelRenderer {
         }
 
         const { vertices, indices, uvs, colors } = this.buildBuffersLevel();
+        this.cameraCollision.addMesh({ vertices, indices });
         this.buffers.set(this.level.name, {
             vertex: createBufferFromData(cache.device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, vertices.buffer),
             index: createBufferFromData(cache.device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, indices.buffer),
@@ -137,6 +140,8 @@ export class CasperLevelRenderer {
         const boundingSpheres: Map<string, CasperBoundingSphere> = new Map();
         for (const [name, mesh] of meshes.entries()) {
             const { vertices, indices, uvs, colors } = this.buildBuffersObj(name, mesh);
+            for (const instance of objInstances.filter((instance) => instance.name === name))
+                this.cameraCollision.addMesh({ vertices, indices, matrixForFrame: () => instance.shiftMatrix });
             this.buffers.set(name, {
                 vertex: createBufferFromData(cache.device, GfxBufferUsage.Vertex, GfxBufferFrequencyHint.Static, vertices.buffer),
                 index: createBufferFromData(cache.device, GfxBufferUsage.Index, GfxBufferFrequencyHint.Static, indices.buffer),

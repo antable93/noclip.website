@@ -16,6 +16,8 @@ import { OrigamiTextureHolder } from './texture.js';
 import { AABB } from '../Geometry.js';
 import { getPointCubic } from '../Spline.js';
 import { OrigamiProgram } from './shader.js';
+import { CameraCollisionMesh } from '../CameraCollisionMesh.js';
+import { createFVTXCameraCollisionMesh } from '../fres_nx/camera_collision.js';
 
 // Adapated code from MK8D/Odyessy for lots of the rendering and NX translation, and TMSFE for some of the animations. Switch Toolbox was a big help too
 
@@ -211,11 +213,34 @@ export class OrigamiModelRenderer {
             this.instanceBBoxes[i] = this.modelData.bbox.clone();
             this.instanceBBoxes[i].transform(this.instanceBBoxes[i], this.instanceMatrices[i]);
         }
+
         if (this.isLevelModel) {
             for (const shapeRenderer of this.shapeRenderers) {
                 shapeRenderer.instanceBBoxes = Array(this.instanceMatrices.length).fill(undefined);
             }
         }
+
+    }
+
+    public getCameraCollisionMeshes(): CameraCollisionMesh[] {
+        const meshes: CameraCollisionMesh[] = [];
+        for (const shapeRenderer of this.shapeRenderers) {
+            if (shapeRenderer.shapeData.vertexSkinWeightCount > 0)
+                continue;
+            for (const instanceMatrix of this.instanceMatrices) {
+                const matrix = mat4.create();
+                mat4.mul(matrix, instanceMatrix, shapeRenderer.staticBoneMatrix);
+                const mesh = createFVTXCameraCollisionMesh(
+                    shapeRenderer.shapeData.vertexData.fvtx,
+                    shapeRenderer.shapeData.meshData.mesh,
+                    matrix,
+                    () => this.visible && shapeRenderer.shapeData.visible,
+                );
+                if (mesh !== null)
+                    meshes.push(mesh);
+            }
+        }
+        return meshes;
     }
 
     public prepareToRender(renderInstManager: GfxRenderInstManager, viewerInput: ViewerRenderInput): void {

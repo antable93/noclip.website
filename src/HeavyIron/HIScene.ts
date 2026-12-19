@@ -1,5 +1,7 @@
 import * as UI from "../ui.js";
 import { CameraController } from "../Camera.js";
+import { CameraCollision, StaticCameraCollision } from "../Camera.js";
+import { mat4, ReadonlyVec3 } from "gl-matrix";
 import { DataFetcher } from "../DataFetcher.js";
 import { SceneContext } from "../SceneBase.js";
 import { GfxDevice } from "../gfx/platform/GfxPlatform.js";
@@ -22,7 +24,7 @@ import ArrayBufferSlice from "../ArrayBufferSlice.js";
 import { strHash, strHashCat } from "./Util.js";
 import { HIRenderState, HIRenderStateManager } from "./HIRenderState.js";
 import { HIDebug } from "./HIDebug.js";
-import { RpClump } from "./rw/rpworld.js";
+import { RpClump, RpGeometryFlag } from "./rw/rpworld.js";
 import { RwEngine, RwTexture, RwStream, } from "./rw/rwcore.js";
 import { HIEntButton, HIEntButtonManager } from "./HIEntButton.js";
 import { HIEntDestructObj } from "./HIEntDestructObj.js";
@@ -52,7 +54,7 @@ export class HIRenderHacks {
     public frustumCulling = true;
 }
 
-export class HIScene implements SceneGfx {
+export class HIScene implements SceneGfx, CameraCollision {
     private rw: RwEngine;
 
     public debug = new HIDebug();
@@ -72,6 +74,7 @@ export class HIScene implements SceneGfx {
     public baseList: HIBase[] = [];
     public entList: HIEnt[] = [];
     public renderHacks = new HIRenderHacks();
+    private collision = new StaticCameraCollision();
 
     constructor(public game: HIGame, device: GfxDevice, context: SceneContext) {
         this.rw = new RwEngine(device, context);
@@ -98,6 +101,14 @@ export class HIScene implements SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(0.025);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this;
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        return this.collision.lineCheck(p0, p1);
     }
 
     public findObject(id: number): HIBase | null {
@@ -245,6 +256,30 @@ export class HIScene implements SceneGfx {
 
         this.reset();
         this.setup();
+        for (const jsp of this.env.jsps) {
+            for (const node of jsp.nodeList) {
+                const geometry = node.atomic.geometry;
+                const verts = geometry.morphTargets[0]?.verts;
+                if (verts === undefined)
+                    continue;
+                for (const mesh of geometry.mesh.meshes) {
+                    const indices: number[] = [];
+                    if (geometry.flags & RpGeometryFlag.TRISTRIP) {
+                        for (let i = 2; i < mesh.indices.length; i++) {
+                            if ((i & 1) === 0)
+                                indices.push(mesh.indices[i - 2], mesh.indices[i - 1], mesh.indices[i]);
+                            else
+                                indices.push(mesh.indices[i - 1], mesh.indices[i - 2], mesh.indices[i]);
+                        }
+                    } else {
+                        for (const index of mesh.indices)
+                            indices.push(index);
+                    }
+                    this.collision.addMesh(verts, geometry.numVertices, indices,
+                        { modelMatrix: node.atomic.frame.matrix });
+                }
+            }
+        }
 
         //console.log(this.baseList);
 

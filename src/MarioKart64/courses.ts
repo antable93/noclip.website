@@ -8,7 +8,7 @@ import { getTimeInFrames } from '../AnimationController.js';
 import ArrayBufferSlice from '../ArrayBufferSlice.js';
 import { RSP_Geometry } from '../BanjoKazooie/f3dex.js';
 import { F3DEX_Program } from '../BanjoKazooie/render.js';
-import { CameraController, computeViewMatrix } from '../Camera.js';
+import { CameraCollision, CameraController, computeViewMatrix, StaticCameraCollision } from '../Camera.js';
 import { Color, colorNewFromRGBA8, Green, Yellow } from '../Color.js';
 import { drawWorldSpaceLine, drawWorldSpaceLocator, getDebugOverlayCanvas2D } from '../DebugJunk.js';
 import { makeBackbufferDescSimple, opaqueBlackFullClearRenderPassDescriptor, standardFullClearRenderPassDescriptor } from '../gfx/helpers/RenderGraphHelpers.js';
@@ -1826,8 +1826,29 @@ export class Mk64Renderer implements Viewer.SceneGfx {
     public vehiclePath2D: vec2[] = [];
     public vehiclePath2DLength = 0;
 
+    private cameraCollision = new StaticCameraCollision();
+
     constructor(public globals: Mk64Globals) {
         this.dummyObjCol = new ObjectCollision(globals);
+        const collisionPositions = new Float32Array(globals.colGrid.tris.length * 9);
+        const collisionIndices = new Uint32Array(globals.colGrid.tris.length * 3);
+        for (let i = 0; i < globals.colGrid.tris.length; i++) {
+            const triangle = globals.colGrid.tris[i];
+            const positionOffset = i * 9;
+            collisionPositions[positionOffset + 0] = triangle.vtx1.x;
+            collisionPositions[positionOffset + 1] = triangle.vtx1.y;
+            collisionPositions[positionOffset + 2] = triangle.vtx1.z;
+            collisionPositions[positionOffset + 3] = triangle.vtx2.x;
+            collisionPositions[positionOffset + 4] = triangle.vtx2.y;
+            collisionPositions[positionOffset + 5] = triangle.vtx2.z;
+            collisionPositions[positionOffset + 6] = triangle.vtx3.x;
+            collisionPositions[positionOffset + 7] = triangle.vtx3.y;
+            collisionPositions[positionOffset + 8] = triangle.vtx3.z;
+            collisionIndices[i * 3 + 0] = i * 3 + 0;
+            collisionIndices[i * 3 + 1] = i * 3 + 1;
+            collisionIndices[i * 3 + 2] = i * 3 + 2;
+        }
+        this.cameraCollision.addMesh(collisionPositions, globals.colGrid.tris.length * 3, collisionIndices);
 
         const courseId = globals.courseId;
         const courseInfo = dCourseData[courseId];
@@ -1969,6 +1990,10 @@ export class Mk64Renderer implements Viewer.SceneGfx {
             this.renderStartBanner = false;
         }
 
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this.cameraCollision;
     }
 
     public prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {

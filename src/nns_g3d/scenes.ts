@@ -14,12 +14,14 @@ import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper.js";
 import { GfxRenderCache } from "../gfx/render/GfxRenderCache.js";
 import { GfxRenderInstList } from "../gfx/render/GfxRenderInstManager.js";
 import { NamedArrayBufferSlice } from "../DataFetcher.js";
+import { CameraCollision, StaticCameraCollision } from "../Camera.js";
 
 class BasicNSBMDRenderer implements SceneGfx {
     private renderHelper: GfxRenderHelper;
     private renderInstListMain = new GfxRenderInstList();
 
     public mdl0Renderers: MDL0Renderer[] = [];
+    private cameraCollision: StaticCameraCollision | null = null;
 
     constructor(device: GfxDevice, public textureHolder: FakeTextureHolder) {
         this.renderHelper = new GfxRenderHelper(device);
@@ -27,6 +29,15 @@ class BasicNSBMDRenderer implements SceneGfx {
 
     public getCache(): GfxRenderCache {
         return this.renderHelper.renderCache;
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            for (let i = 0; i < this.mdl0Renderers.length; i++)
+                this.mdl0Renderers[i].addToCameraCollision(this.cameraCollision);
+        }
+        return this.cameraCollision;
     }
 
     private prepareToRender(device: GfxDevice, viewerInput: ViewerRenderInput): void {

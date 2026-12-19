@@ -1,5 +1,5 @@
 import { mat4, vec3, vec4 } from "gl-matrix";
-import { CameraController } from "../Camera.js";
+import { CameraCollision, CameraController, StaticCameraCollision } from "../Camera.js";
 import { clamp, MathConstants, Vec3UnitY } from "../MathHelpers.js";
 import { createBufferFromData } from "../gfx/helpers/BufferHelpers.js";
 import { GfxShaderLibrary } from "../gfx/helpers/GfxShaderLibrary.js";
@@ -656,6 +656,7 @@ export class RagnarokTerrainRenderer implements SceneGfx {
     private indexBufferDescriptor: GfxIndexBufferDescriptor;
 
     private groups: TerrainDrawGroup[];
+    private cameraCollision = new StaticCameraCollision();
     private textures: (GfxTexture | null)[] = [];
     private lightmapTexture: GfxTexture;
     private baseSamplerLinear: GfxSampler;
@@ -794,6 +795,12 @@ export class RagnarokTerrainRenderer implements SceneGfx {
 
         const mesh = buildTerrainMesh(gnd);
         this.groups = mesh.groups;
+        this.cameraCollision.addMesh(
+            new Float32Array(mesh.vertexData),
+            mesh.vertexData.byteLength / VERTEX_STRIDE_BYTES,
+            mesh.indexData,
+            { positionStride: VERTEX_STRIDE_BYTES / 4 },
+        );
 
         vec3.lerp(this.center, mesh.min, mesh.max, 0.5);
         this.radius = Math.max(vec3.distance(mesh.min, mesh.max) * 0.5, 1.0);
@@ -918,6 +925,10 @@ export class RagnarokTerrainRenderer implements SceneGfx {
         this.mouseListenerTarget = null;
         this.pressActive = false;
         this.pendingClick = null;
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this.cameraCollision;
     }
 
     private syncMouseListeners(): void {

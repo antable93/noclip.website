@@ -6,7 +6,7 @@ import { GfxRenderHelper } from "../gfx/render/GfxRenderHelper.js";
 import { GfxRenderInstList, GfxRenderInstManager, GfxRendererLayer, makeSortKey, makeSortKeyOpaque } from "../gfx/render/GfxRenderInstManager.js";
 import { fillMatrix4x4, fillMatrix4x3, fillVec4, fillVec4v } from "../gfx/helpers/UniformBufferHelpers.js";
 import { mat4, vec3, vec2, vec4 } from "gl-matrix";
-import { computeViewMatrix, CameraController } from "../Camera.js";
+import { computeViewMatrix, CameraCollision, CameraController } from "../Camera.js";
 import { nArray, assertExists } from "../util.js";
 import { TextureMapping } from "../TextureHolder.js";
 import { MathConstants, scaleMatrix } from "../MathHelpers.js";
@@ -23,6 +23,7 @@ import { Fez_Level, Fez_BackgroundPlane } from './XNB_Fez.js';
 import { GfxrAttachmentSlot } from '../gfx/render/GfxRenderGraph.js';
 import { GfxRenderCache } from '../gfx/render/GfxRenderCache.js';
 import { GfxShaderLibrary } from '../gfx/helpers/GfxShaderLibrary.js';
+import { TriangleMeshCameraCollision } from '../CameraCollisionMesh.js';
 
 class FezProgram {
     public static ub_SceneParams = 0;
@@ -128,6 +129,7 @@ export class FezRenderer implements Viewer.SceneGfx {
     public artObjectRenderers: FezObjectRenderer[] = [];
     public backgroundPlaneRenderers: BackgroundPlaneRenderer[] = [];
     public lightDirection = vec4.fromValues(1, 1, 1, 0);
+    private cameraCollision = new TriangleMeshCameraCollision();
 
     constructor(device: GfxDevice, private modelCache: ModelCache, private level: Fez_Level) {
         this.renderHelper = new GfxRenderHelper(device);
@@ -158,6 +160,7 @@ export class FezRenderer implements Viewer.SceneGfx {
             mat4.rotateY(trileRenderer.modelMatrix, trileRenderer.modelMatrix, rotateY);
             mat4.mul(trileRenderer.modelMatrix, this.modelMatrix, trileRenderer.modelMatrix);
             this.trileRenderers.push(trileRenderer);
+            this.cameraCollision.addMesh({ vertices: trileData.geometry.collisionPositions, indices: trileData.geometry.collisionIndices, matrix: trileRenderer.modelMatrix });
         }
 
         this.skyData = assertExists(modelCache.skyDatas.find((sd) => sd.name === level.skyName));
@@ -181,6 +184,7 @@ export class FezRenderer implements Viewer.SceneGfx {
             mat4.mul(renderer.modelMatrix, this.modelMatrix, renderer.modelMatrix);
             mat4.scale(renderer.modelMatrix, renderer.modelMatrix, artObjectInstance.scale);
             this.artObjectRenderers.push(renderer);
+            this.cameraCollision.addMesh({ vertices: artObjectData.geometry.collisionPositions, indices: artObjectData.geometry.collisionIndices, matrix: renderer.modelMatrix });
         }
 
         this.backgroundPlaneStaticData = new BackgroundPlaneStaticData(device, modelCache.renderCache);
@@ -199,6 +203,10 @@ export class FezRenderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(16/60);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this.cameraCollision;
     }
 
     public prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput, renderInstManager: GfxRenderInstManager) {

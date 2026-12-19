@@ -19,6 +19,8 @@ import { OrigamiTextureHolder } from "./texture.js";
 import { getOrigamiLevelConfig, OrigamiLevelConfig } from "./level_config.js";
 import { DataFetcher } from "../DataFetcher.js";
 import { getOrigamiModelConfig } from "./model_config.js";
+import { CameraCollision } from "../Camera.js";
+import { TriangleMeshCameraCollision } from "../CameraCollisionMesh.js";
 import { LayerPanel, Panel } from "../ui.js";
 import { CameraController } from "../Camera.js";
 
@@ -117,6 +119,7 @@ class OrigamiRenderer implements SceneGfx {
     public renderHelper: GfxRenderHelper;
     public textureHolder: OrigamiTextureHolder;
     public modelRenderers: OrigamiModelRenderer[] = [];
+    private cameraCollision = new TriangleMeshCameraCollision();
 
     constructor(device: GfxDevice, public resources: OrigamiResources) {
         this.renderHelper = new GfxRenderHelper(device);
@@ -131,6 +134,14 @@ class OrigamiRenderer implements SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(0.02);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision.meshes.length === 0)
+            for (const renderer of this.modelRenderers)
+                for (const mesh of renderer.getCameraCollisionMeshes())
+                    this.cameraCollision.addMesh(mesh);
+        return this.cameraCollision;
     }
 
     public render(device: GfxDevice, viewerInput: ViewerRenderInput) {

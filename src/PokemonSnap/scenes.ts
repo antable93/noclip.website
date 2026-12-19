@@ -11,7 +11,7 @@ import { LevelArchive, parseLevel, isActor, eggInputSetup } from './room.js';
 import { RenderData } from '../BanjoKazooie/render.js';
 import { TextureHolder, FakeTextureHolder } from '../TextureHolder.js';
 import { hexzero } from '../util.js';
-import { CameraController } from '../Camera.js';
+import { CameraCollision, CameraController, StaticCameraCollision } from '../Camera.js';
 import { createActor, LevelGlobals, sceneActorInit } from './actor.js';
 import { ParticleManager } from './particles.js';
 import { GfxrAttachmentSlot } from '../gfx/render/GfxRenderGraph.js';
@@ -24,6 +24,8 @@ class SnapRenderer implements Viewer.SceneGfx {
 
     public renderHelper: GfxRenderHelper;
     public globals: LevelGlobals;
+    public collisionRenderers: ModelRenderer[] = [];
+    private cameraCollision: StaticCameraCollision | null = null;
 
     constructor(context: SceneContext, public textureHolder: TextureHolder, id: string) {
         this.renderHelper = new GfxRenderHelper(context.device);
@@ -33,6 +35,15 @@ class SnapRenderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(32 / 60);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            for (let i = 0; i < this.collisionRenderers.length; i++)
+                this.collisionRenderers[i].addToCameraCollision(this.cameraCollision);
+        }
+        return this.cameraCollision;
     }
 
     public createPanels(): UI.Panel[] {
@@ -235,6 +246,7 @@ class SceneDesc implements Viewer.SceneDesc {
                 roomRenderer.forceLoop();
                 sceneRenderer.renderData.push(renderData);
                 sceneRenderer.modelRenderers.push(roomRenderer);
+                sceneRenderer.collisionRenderers.push(roomRenderer);
                 const objects = level.rooms[i].objects;
                 for (let j = 0; j < objects.length; j++) {
                     const objIndex = level.objectInfo.findIndex((def) => def.id === objects[j].id);

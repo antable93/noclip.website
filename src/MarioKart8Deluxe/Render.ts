@@ -6,7 +6,7 @@ import { GfxBindingLayoutDescriptor, GfxBlendFactor, GfxBlendMode, GfxBuffer, Gf
 
 import { mat4, ReadonlyMat4, vec2, vec3, vec4 } from 'gl-matrix';
 import ArrayBufferSlice from '../ArrayBufferSlice.js';
-import { computeViewSpaceDepthFromWorldSpaceAABB } from '../Camera.js';
+import { CameraCollision, computeViewSpaceDepthFromWorldSpaceAABB } from '../Camera.js';
 import { FMAT, FMAT_RenderInfo, FMAT_RenderInfoType, FMAT_ShaderParam, FMDL, FRES, FSHP, FSHP_Mesh, FVTX, FVTX_VertexAttribute, FVTX_VertexBuffer, parseFMAT_ShaderParam_Color3, parseFMAT_ShaderParam_Float, parseFMAT_ShaderParam_Float2, parseFMAT_ShaderParam_Float4, parseFMAT_ShaderParam_Texsrt } from '../fres_nx/bfres.js';
 import * as BNTX from '../fres_nx/bntx.js';
 import { AttributeFormat, FilterMode, getChannelFormat, getTypeFormat, IndexFormat, TextureAddressMode } from '../fres_nx/nngfx_enum.js';
@@ -30,6 +30,8 @@ import * as SARC from "../fres_nx/sarc.js";
 import * as AGLEnv from './AGLParameter_Env.js';
 import * as AGLLightMap from './AGLParameter_LightMap.js';
 import { createBufferFromData, createBufferFromSlice } from '../gfx/helpers/BufferHelpers.js';
+import { TriangleMeshCameraCollision } from '../CameraCollisionMesh.js';
+import { createFRESCameraCollisionMeshes } from '../fres_nx/camera_collision.js';
 
 export class BRTITextureHolder extends TextureHolder {
     public addFRESTextures(device: GfxDevice, fres: FRES): void {
@@ -1732,10 +1734,20 @@ export class TurboRenderer {
     private renderInstListMain = new GfxRenderInstList();
     public fmdlRenderers: FMDLRenderer[] = [];
     public textureHolder: BRTITextureHolder;
+    private cameraCollision = new TriangleMeshCameraCollision();
 
     constructor(device: GfxDevice, public globals: TurboRenderGlobals) {
         this.renderHelper = new GfxRenderHelper(device);
         this.textureHolder = this.globals.textureHolder;
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision.meshes.length === 0) {
+            for (const renderer of this.fmdlRenderers)
+                for (const mesh of createFRESCameraCollisionMeshes(renderer.fmdlData.fmdl, () => renderer.modelMatrix, () => renderer.visible))
+                    this.cameraCollision.addMesh(mesh);
+        }
+        return this.cameraCollision;
     }
 
     private prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {

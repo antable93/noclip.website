@@ -19,6 +19,8 @@ import * as JPAExplorer from '../InteractiveExamples/JPAExplorer.js';
 import { SceneContext } from '../SceneBase.js';
 import { GfxrAttachmentSlot } from '../gfx/render/GfxRenderGraph.js';
 import { GfxRenderInstList } from '../gfx/render/GfxRenderInstManager.js';
+import { StaticCameraCollision } from '../Camera.js';
+import * as GX from '../gx/gx_enum.js';
 
 export class BasicRenderer implements Viewer.SceneGfx {
     public renderHelper: GXRenderHelperGfx;
@@ -26,6 +28,8 @@ export class BasicRenderer implements Viewer.SceneGfx {
     public modelInstances: J3DModelInstanceSimple[] = [];
     public rarc: RARC.JKRArchive[] = [];
     public textureHolder = new GXTextureHolder();
+    private cameraCollision = new StaticCameraCollision();
+    private collisionModels = new WeakSet<J3DModelInstanceSimple>();
 
     constructor(device: GfxDevice) {
         this.renderHelper = new GXRenderHelperGfx(device);
@@ -55,6 +59,35 @@ export class BasicRenderer implements Viewer.SceneGfx {
 
     public addModelInstance(scene: J3DModelInstanceSimple): void {
         this.modelInstances.push(scene);
+    }
+
+    private addModelCollision(model: J3DModelInstanceSimple): void {
+        if (this.collisionModels.has(model) || !model.visible)
+            return;
+        this.collisionModels.add(model);
+
+        for (const shape of model.modelData.bmd.shp1.shapes) {
+            for (const group of shape.mtxGroups) {
+                const data = group.loadedVertexData;
+                const positions = new Float32Array(data.vertexBuffers[0]);
+                const originalIndices = new Uint16Array(data.indexData);
+                const vertexBase = data.vertexId - data.totalVertexCount;
+                const indices = new Uint16Array(originalIndices.length);
+                for (let i = 0; i < indices.length; i++)
+                    indices[i] = originalIndices[i] - vertexBase;
+                this.cameraCollision.addMesh(positions, data.totalVertexCount, indices, {
+                    positionStride: shape.loadedVertexLayout.vertexBufferStrides[0] / 4,
+                    positionOffset: shape.loadedVertexLayout.vertexAttributeOffsets[GX.Attr.POS] / 4,
+                    modelMatrix: model.modelMatrix,
+                });
+            }
+        }
+    }
+
+    public getCameraCollision() {
+        for (const model of this.modelInstances)
+            this.addModelCollision(model);
+        return this.cameraCollision;
     }
 
     private prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {

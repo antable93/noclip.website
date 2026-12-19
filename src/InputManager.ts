@@ -59,6 +59,10 @@ export default class InputManager {
     private dPinchDist: number = 0;
     private releaseOnMouseUp: boolean = true;
 
+    public setPointerLock(enabled: boolean): void {
+        this.usePointerLock = enabled;
+    }
+
     constructor(toplevel: HTMLElement) {
         document.body.tabIndex = -1;
 

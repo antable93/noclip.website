@@ -1,5 +1,5 @@
-import { vec3 } from 'gl-matrix';
-import { CameraController } from '../Camera.js';
+import { mat4, ReadonlyVec3, vec3 } from 'gl-matrix';
+import { CameraCollision, CameraController, StaticCameraCollision } from '../Camera.js';
 import { NamedArrayBufferSlice } from '../DataFetcher.js';
 import { makeBackbufferDescSimple, standardFullClearRenderPassDescriptor } from '../gfx/helpers/RenderGraphHelpers.js';
 import { GfxDevice } from '../gfx/platform/GfxPlatform.js';
@@ -13,7 +13,7 @@ import { MaterialCache, Texture, TextureCache } from './material.js';
 import { Shape } from './shape.js';
 import { FileManager } from './util.js';
 
-export class Scene implements Viewer.SceneGfx {
+export class Scene implements Viewer.SceneGfx, CameraCollision {
     private renderHelper: GXRenderHelperGfx;
     private renderInstListMain = new GfxRenderInstList();
     private renderInstListSky = new GfxRenderInstList(gfxRenderInstCompareNone, GfxRenderInstExecutionOrder.Forwards);
@@ -21,6 +21,7 @@ export class Scene implements Viewer.SceneGfx {
     private materials: MaterialCache;
     private skyboxMaterials: MaterialCache;
     public textureHolder = new FakeTextureHolder([]);
+    private collision = new StaticCameraCollision();
 
     constructor(device: GfxDevice, private manager: FileManager, public textureCache: TextureCache, public shapes: Shape[]) {
         this.renderHelper = new GXRenderHelperGfx(device);
@@ -32,6 +33,7 @@ export class Scene implements Viewer.SceneGfx {
                 this.skyboxMaterials.addShape(shape);
             } else {
                 this.materials.addShape(shape);
+                this.addShapeCollision(shape);
             }
         }
         this.materials.finish();
@@ -58,6 +60,30 @@ export class Scene implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(0.07);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this;
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        return this.collision.lineCheck(p0, p1);
+    }
+
+    private addShapeCollision(shape: Shape): void {
+        const modelMatrix = mat4.fromTranslation(mat4.create(), shape.pos);
+        mat4.scale(modelMatrix, modelMatrix, shape.scale);
+        for (const draw of shape.draws) {
+            const data = draw.vertexData;
+            const layout = draw.vertexLayout;
+            const vertices = new Float32Array(data.vertexBuffers[0]);
+            const indices = new Uint16Array(data.indexData);
+            this.collision.addMesh(vertices, data.totalVertexCount, indices, {
+                positionStride: layout.vertexBufferStrides[0] / 4,
+                positionOffset: layout.vertexAttributeOffsets[0] / 4,
+                modelMatrix,
+            });
+        }
     }
 
     public render(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput) {

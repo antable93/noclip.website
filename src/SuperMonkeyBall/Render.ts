@@ -1,4 +1,5 @@
-import { CameraController } from "../Camera.js";
+import { CameraCollision, CameraController } from "../Camera.js";
+import { ReadonlyVec3 } from "gl-matrix";
 import {
     makeAttachmentClearDescriptor,
     makeBackbufferDescSimple,
@@ -21,7 +22,7 @@ export type RenderContext = {
     translucentInstList: GfxRenderInstList;
 };
 
-export class Renderer implements Viewer.SceneGfx {
+export class Renderer implements Viewer.SceneGfx, CameraCollision {
     private renderHelper: GXRenderHelperGfx;
     private world: World;
     private opaqueInstList = new GfxRenderInstList();
@@ -126,5 +127,13 @@ export class Renderer implements Viewer.SceneGfx {
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(1 / 32);
         c.setKeyMoveSpeed(20);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this;
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        return this.world.lineCheck(p0, p1);
     }
 }

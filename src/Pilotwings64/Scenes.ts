@@ -52,6 +52,7 @@ import { GfxRenderInstList, GfxRenderInstManager, GfxRendererLayer, getSortKeyLa
 import { COOL_BLUE_COLOR, Panel, SingleSelect, TIME_OF_DAY_ICON } from "../ui.js";
 import { assert, hexzero, nArray, readString } from "../util.js";
 import { SceneGfx, Texture, ViewerRenderInput } from "../viewer.js";
+import { CameraCollision, StaticCameraCollision } from "../Camera.js";
 
 interface Pilotwings64FSFileChunk {
     tag: string;
@@ -1289,6 +1290,7 @@ function parseUPWT(file: Pilotwings64FSFile): UPWT {
                 offs += 0x20;
             }
         }
+
     }
     return { jptx, name, info, label, rings, models, landingPad, takeoffPad };
 }
@@ -1484,6 +1486,13 @@ class MeshData {
         device.destroyBuffer(this.indexBuffer);
         device.destroyBuffer(this.vertexBuffer);
     }
+
+    public addToCameraCollision(dst: StaticCameraCollision, modelMatrix: mat4): void {
+        dst.addMesh(this.mesh.vertexData, this.mesh.vertexData.length / 9, this.mesh.indexData, {
+            positionStride: 9,
+            modelMatrix,
+        });
+    }
 }
 
 function badAtan2(x: number, y:number): number {
@@ -1615,6 +1624,10 @@ class MeshRenderer {
         for (let i = 0; i < this.materials.length; i++)
             this.materials[i].prepareToRender(device, renderInstManager, viewerInput, MeshRenderer.scratchMatrix);
         renderInstManager.popTemplate();
+    }
+
+    public addToCameraCollision(dst: StaticCameraCollision, modelMatrix: mat4): void {
+        this.meshData.addToCameraCollision(dst, modelMatrix);
     }
 }
 interface DecodeMaterialResult {
@@ -2593,6 +2606,11 @@ class UVCTRenderer {
         for (let i = 0; i < this.sobjRenderers.length; i++)
             this.sobjRenderers[i].prepareToRender(device, renderInstManager, viewerInput, UVCTRenderer.scratchMatrix);
     }
+
+    public addToCameraCollision(dst: StaticCameraCollision, parentModelMatrix: mat4): void {
+        mat4.mul(UVCTRenderer.scratchMatrix, parentModelMatrix, this.modelMatrix);
+        this.meshRenderer.addToCameraCollision(dst, UVCTRenderer.scratchMatrix);
+    }
 }
 
 class UVTRRenderer {
@@ -2616,6 +2634,11 @@ class UVTRRenderer {
         for (let i = 0; i < this.uvctRenderers.length; i++)
             this.uvctRenderers[i].prepareToRender(device, renderInstManager, viewerInput, this.modelMatrix);
         renderInstManager.popTemplate();
+    }
+
+    public addToCameraCollision(dst: StaticCameraCollision): void {
+        for (let i = 0; i < this.uvctRenderers.length; i++)
+            this.uvctRenderers[i].addToCameraCollision(dst, this.modelMatrix);
     }
 }
 
@@ -2840,6 +2863,7 @@ class Pilotwings64Renderer implements SceneGfx {
     public renderPassDescriptor = standardFullClearRenderPassDescriptor;
 
     private currentTaskIndex: number = -1;
+    private cameraCollision: StaticCameraCollision | null = null;
     private taskSelect: SingleSelect;
 
     constructor(device: GfxDevice, private dataHolder: DataHolder, private modelBuilder: ModelBuilder) {
@@ -2849,6 +2873,15 @@ class Pilotwings64Renderer implements SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(128/60);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            for (let i = 0; i < this.uvtrRenderers.length; i++)
+                this.uvtrRenderers[i].addToCameraCollision(this.cameraCollision);
+        }
+        return this.cameraCollision;
     }
 
     public prepareToRender(device: GfxDevice, viewerInput: ViewerRenderInput): void {

@@ -12,6 +12,7 @@ import { GfxRenderInst, GfxRenderInstList } from '../gfx/render/GfxRenderInstMan
 import { fallback, nArray } from '../util.js';
 import { TextureMapping } from '../TextureHolder.js';
 import { UnityVersion } from 'noclip-rust-support';
+import { CameraCollision } from '../Camera.js';
 
 class TempMaterialProgram extends UnityShaderProgramBase {
     public static ub_MaterialParams = 2;
@@ -225,6 +226,10 @@ class UnityRenderer implements Viewer.SceneGfx {
 
     constructor(private runtime: UnityRuntime) {
         this.renderHelper = new GfxRenderHelper(this.runtime.context.device, this.runtime.context);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this.runtime.getCameraCollision();
     }
 
     private prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {

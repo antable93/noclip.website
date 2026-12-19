@@ -8,7 +8,7 @@ import { NITRO_Program, VertexData } from '../SuperMario64DS/render.js';
 import { GfxRenderInstManager, GfxRenderInst, GfxRendererLayer, makeSortKeyOpaque } from "../gfx/render/GfxRenderInstManager.js";
 import { TextureMapping } from "../TextureHolder.js";
 import { fillMatrix4x3, fillMatrix4x4, fillMatrix3x2, fillVec4, fillColor } from "../gfx/helpers/UniformBufferHelpers.js";
-import { computeViewMatrix } from "../Camera.js";
+import { computeViewMatrix, StaticCameraCollision } from "../Camera.js";
 import AnimationController from "../AnimationController.js";
 import { bindMPHT, MPHAnimation, MPHTexCoordAnimator } from "./mph_anim.js";
 import { nArray, assertExists } from "../util.js";
@@ -216,6 +216,14 @@ class ShapeInstance {
     public destroy(device: GfxDevice): void {
         this.vertexData.destroy(device);
     }
+
+    public addCameraCollision(dst: StaticCameraCollision): void {
+        const data = this.vertexData.nitroVertexData;
+        dst.addMesh(data.packedVertexBuffer, data.packedVertexBuffer.length / 13, data.indexBuffer, {
+            positionStride: 13,
+            modelMatrix: this.node.modelMatrix,
+        });
+    }
 }
 
 const bindingLayouts: GfxBindingLayoutDescriptor[] = [{ numUniformBuffers: 3, numSamplers: 1 }];
@@ -343,5 +351,12 @@ export class MPHRenderer {
             this.materialInstances[i].destroy(device);
         for (let i = 0; i < this.shapeInstances.length; i++)
             this.shapeInstances[i].destroy(device);
+    }
+
+    public addCameraCollision(dst: StaticCameraCollision): void {
+        for (let i = 0; i < this.nodes.length; i++)
+            this.nodes[i].calcMatrix(this.modelMatrix);
+        for (const shape of this.shapeInstances)
+            shape.addCameraCollision(dst);
     }
 }

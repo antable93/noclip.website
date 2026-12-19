@@ -9,7 +9,7 @@ import { GfxRenderInstList } from "../gfx/render/GfxRenderInstManager.js";
 import { makeBackbufferDescSimple, opaqueBlackFullClearRenderPassDescriptor } from "../gfx/helpers/RenderGraphHelpers.js";
 import { Checkbox, COOL_BLUE_COLOR, Panel, RENDER_HACKS_ICON } from "../ui.js";
 import { FakeTextureHolder, TextureHolder } from "../TextureHolder.js";
-import { CameraController } from "../Camera.js";
+import { CameraCollision, CameraController } from "../Camera.js";
 
 /*
 TODO
@@ -50,7 +50,7 @@ Figure out a way to correctly render LOD and MDL polys at the same time without 
 Have an option to visualize the collision data, since that's (supposedly) separate from the visible geometry
 */
 
-class Renderer implements SceneGfx {
+class Renderer implements SceneGfx, CameraCollision {
     public textureHolder: TextureHolder;
     private renderHelper: GfxRenderHelper;
     private renderInstListMain = new GfxRenderInstList();
@@ -132,6 +132,14 @@ class Renderer implements SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(8 / 60);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this.levelRenderer;
+    }
+
+    public lineCheck(p0: Parameters<CameraCollision['lineCheck']>[0], p1: Parameters<CameraCollision['lineCheck']>[1]): boolean {
+        return this.levelRenderer.lineCheck(p0, p1);
     }
 
     public destroy(device: GfxDevice): void {

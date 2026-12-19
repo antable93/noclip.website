@@ -19,6 +19,7 @@ import * as Viewer from '../viewer.js';
 import { DrawCall, RSP_Geometry, RSPSharedOutput, translateCullMode, Vertex } from "./f3dex.js";
 import { Flipbook, FlipbookMode, LoopMode, MirrorMode, ReverseMode } from './flipbook.js';
 import { AnimationSetup, Bone, GeoFlags, Geometry, GeoNode, isSelector, isSorter, TextureAnimationSetup, VertexAnimationEffect, VertexEffectType } from './geo.js';
+import { StaticCameraCollision } from '../Camera.js';
 
 export class F3DEX_Program extends DeviceProgram {
     public static a_Position = 0;
@@ -1174,6 +1175,16 @@ export class GeometryRenderer {
 
         // Traverse the node tree.
         this.rootNodeRenderer = this.buildGeoNodeRenderer(geo.rootNode);
+    }
+
+    public addToCameraCollision(dst: StaticCameraCollision): void {
+        if (this.isSkybox)
+            return;
+        const sharedOutput = this.geometryData.renderData.sharedOutput;
+        dst.addMesh(this.vertexBufferData, sharedOutput.vertices.length, sharedOutput.indices, {
+            positionStride: 10,
+            modelMatrix: this.modelMatrix,
+        });
     }
 
     private buildGeoNodeRenderer(node: GeoNode): GeoNodeRenderer {

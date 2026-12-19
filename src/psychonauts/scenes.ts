@@ -30,7 +30,7 @@ class PsychonautsSceneDesc implements Viewer.SceneDesc {
             for (let i = 0; i < scenePPF.textures.length; i++)
                 renderer.textureHolder.addTexture(device, scenePPF.textures[i]);
 
-            const sceneRenderer = new SceneRenderer(renderer.cache, renderer.textureHolder, assertExists(scenePPF.mainScene));
+            const sceneRenderer = new SceneRenderer(renderer.cache, renderer.textureHolder, assertExists(scenePPF.mainScene), this.id !== 'STMU' && this.id !== 'CABU');
             renderer.sceneRenderers.push(sceneRenderer);
             return renderer;
         });

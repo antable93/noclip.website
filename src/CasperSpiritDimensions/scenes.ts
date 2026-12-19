@@ -11,6 +11,7 @@ import { Checkbox, COOL_BLUE_COLOR, LayerPanel, Panel, RENDER_HACKS_ICON } from 
 import { DataFetcher } from "../DataFetcher.js";
 import { Texture as ViewerTexture } from "../viewer.js";
 import { FakeTextureHolder, TextureHolder } from "../TextureHolder.js";
+import { CameraCollision } from "../Camera.js";
 
 /*
 Game uses the RenderWare engine. Some files have their extensions changed (such as .TXD to .DIC) and contain custom structs
@@ -65,6 +66,10 @@ class CasperRenderer implements SceneGfx {
         this.clearColor[0] /= 255;
         this.clearColor[1] /= 255;
         this.clearColor[2] /= 255;
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this.levelRenderer.cameraCollision;
     }
 
     protected prepareToRender(device: GfxDevice, viewerInput: ViewerRenderInput): void {

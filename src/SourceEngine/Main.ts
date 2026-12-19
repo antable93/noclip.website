@@ -1,5 +1,5 @@
 
-import { mat4, quat, ReadonlyMat4, vec3, vec4 } from "gl-matrix";
+import { mat4, quat, ReadonlyMat4, ReadonlyVec3, vec3, vec4 } from "gl-matrix";
 import ArrayBufferSlice from "../ArrayBufferSlice.js";
 import BitMap from "../BitMap.js";
 import { Camera, CameraController, computeViewSpaceDepthFromWorldSpacePoint } from "../Camera.js";
@@ -1704,6 +1704,19 @@ export class SourceRenderer implements SceneGfx {
         for (let i = 0; i < this.bindingMapping.length; i++)
             list.resolveLateSamplerBinding(this.bindingMapping[i], this.textureMapping[i]);
         list.drawOnPassRenderer(cache, passRenderer);
+    }
+
+    public getCameraCollision(): this {
+        return this;
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        const sourceP0 = vec3.fromValues(-p0[2], -p0[0], p0[1]);
+        const sourceP1 = vec3.fromValues(-p1[2], -p1[0], p1[1]);
+        for (const bspRenderer of this.bspRenderers)
+            if (bspRenderer.bsp.lineCheck(sourceP0, sourceP1))
+                return true;
+        return false;
     }
 
     private processInput(): void {

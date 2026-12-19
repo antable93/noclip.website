@@ -1,6 +1,6 @@
 
-import { mat4, vec3 } from "gl-matrix";
-import { CameraController, computeViewSpaceDepthFromWorldSpacePoint } from "../Camera.js";
+import { mat4, ReadonlyVec3, vec3 } from "gl-matrix";
+import { CameraCollision, CameraController, computeViewSpaceDepthFromWorldSpacePoint, StaticCameraCollision } from "../Camera.js";
 import { GfxShaderLibrary } from "../gfx/helpers/GfxShaderLibrary.js";
 import { makeBackbufferDescSimple, standardFullClearRenderPassDescriptor } from "../gfx/helpers/RenderGraphHelpers.js";
 import { fillMatrix4x3, fillMatrix4x4, fillVec4v } from "../gfx/helpers/UniformBufferHelpers.js";
@@ -14,7 +14,7 @@ import { SceneGfx, ViewerRenderInput } from "../viewer.js";
 import { NfsMap, PathVertex } from "./map.js";
 import { NfsParticleEmitter, NfsParticleEmitterGroup, NfsParticleProgram } from "./particles.js";
 import { NfsPostProcessing } from "./postprocess.js";
-import { InstanceType, NfsInstance, NfsRegion, NfsTexture, RegionType } from "./region.js";
+import { InstanceType, NfsInstance, NfsRegion, NfsTexture, RegionType, visitCollisionInstances } from "./region.js";
 
 export interface VertexInfo {
     inputLayout: GfxInputLayout;
@@ -46,7 +46,7 @@ export const attachmentStatesSubtractive: GfxAttachmentState[] = [{
     rgbBlendState: {blendMode: GfxBlendMode.Add, blendDstFactor: GfxBlendFactor.OneMinusSrc, blendSrcFactor: GfxBlendFactor.Zero}
 }];
 
-export class NfsRenderer implements SceneGfx {
+export class NfsRenderer implements SceneGfx, CameraCollision {
     private map: NfsMap;
     private activeRegion: NfsRegion;
     private renderHelper: GfxRenderHelper;
@@ -68,6 +68,8 @@ export class NfsRenderer implements SceneGfx {
     private enableParticles: boolean = true;
     private fogIntensity: number = 1.0;
     private usePostProcessing: boolean = true;
+    private collision = new StaticCameraCollision();
+    private collisionInstances = new Set<NfsInstance>();
 
     constructor(map: NfsMap, device: GfxDevice, renderHelper: GfxRenderHelper) {
         this.map = map;
@@ -271,6 +273,20 @@ export class NfsRenderer implements SceneGfx {
             if(!this.showPanoramas && region.regionType === RegionType.Panorama)
                 return;
 
+            for (const root of region.rootBoundingVolumes) {
+                visitCollisionInstances(root, (instance) => {
+                    if (instance.type === InstanceType.Sky || instance.type === InstanceType.Shadow ||
+                        instance.type === InstanceType.Hidden || instance.model === undefined ||
+                        this.collisionInstances.has(instance))
+                        return;
+                    this.collisionInstances.add(instance);
+                    for (const data of instance.model.collisionData) {
+                        this.collision.addMesh(data.vertices, data.vertices.length / (data.byteStride / 4),
+                            data.indices, { positionStride: data.byteStride / 4, modelMatrix: instance.worldMatrix });
+                    }
+                });
+            }
+
             for(let i = regionRenderCommand.upperPartOnly ? region.upperPartOffset : 0; i < region.rootBoundingVolumes.length; i++) {
                 region.rootBoundingVolumes[i].collectInstancesToRender(instancesToRender, frustum, false);
             }
@@ -298,6 +314,14 @@ export class NfsRenderer implements SceneGfx {
 
     public adjustCameraController(cameraController: CameraController) {
         cameraController.setSceneMoveSpeedMult(0.02);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        return this;
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        return this.collision.lineCheck(p0, p1);
     }
 
     public createPanels() {

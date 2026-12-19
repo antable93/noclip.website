@@ -4,7 +4,7 @@ import ArrayBufferSlice from '../ArrayBufferSlice.js';
 import { assert, assertExists, fallback, spliceBisectRight } from '../util.js';
 import { DataFetcher, AbortedCallback } from '../DataFetcher.js';
 import { MathConstants, computeModelMatrixSRT, clamp, projectionMatrixForCuboid } from '../MathHelpers.js';
-import { texProjCameraSceneTex } from '../Camera.js';
+import { CameraCollision, texProjCameraSceneTex } from '../Camera.js';
 import { SceneContext } from '../SceneBase.js';
 import * as Viewer from '../viewer.js';
 import * as UI from '../ui.js';
@@ -36,7 +36,7 @@ import { WaterAreaHolder, WaterAreaMgr, HazeCube, SwitchArea, MercatorTransformC
 import { SensorHitChecker } from './HitSensor.js';
 import { PlanetGravityManager } from './Gravity.js';
 import { AreaObjMgr, AreaObj } from './AreaObj.js';
-import { CollisionDirector } from './Collision.js';
+import { CollisionDirector, isExistMapCollision, isExistMoveLimitCollision } from './Collision.js';
 import { ShadowControllerHolder } from './Shadow.js';
 import { BaseMatrixFollowTargetHolder } from './Follow.js';
 import { MessageArea, TalkDirector } from './Talk.js';
@@ -147,7 +147,7 @@ class RenderParams {
 
 const sceneParams = new SceneParams();
 const scratchMatrix = mat4.create();
-export class SMGRenderer implements Viewer.SceneGfx {
+export class SMGRenderer implements Viewer.SceneGfx, CameraCollision {
     private currentScenarioIndex: number = -1;
     private scenarioSelect: UI.SingleSelect | null = null;
 
@@ -172,6 +172,18 @@ export class SMGRenderer implements Viewer.SceneGfx {
             this.currentScenarioIndex = scenarioOverride;
 
         this.applyCurrentScenario();
+    }
+
+    private cameraCollisionDirection = vec3.create();
+
+    public getCameraCollision(): CameraCollision {
+        return this;
+    }
+
+    public lineCheck(p0: ReadonlyVec3, p1: ReadonlyVec3): boolean {
+        vec3.sub(this.cameraCollisionDirection, p1, p0);
+        return isExistMapCollision(this.sceneObjHolder, p0, this.cameraCollisionDirection) ||
+            isExistMoveLimitCollision(this.sceneObjHolder, p0, this.cameraCollisionDirection);
     }
 
     private applyCurrentScenario(): void {

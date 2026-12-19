@@ -11,7 +11,8 @@ import * as BYML from '../byml.js';
 import { evtmgr, evt_exec, evt_handler, evt_user_func_ret, rommap } from './evt.js';
 import { SceneContext } from '../SceneBase.js';
 import { GfxRenderHelper } from '../gfx/render/GfxRenderHelper.js';
-import { CameraController } from '../Camera.js';
+import { CameraCollision, CameraController } from '../Camera.js';
+import { StaticCameraCollision } from '../Camera.js';
 import { GfxrAttachmentClearDescriptor, GfxrAttachmentSlot } from '../gfx/render/GfxRenderGraph.js';
 import { assert, mod } from '../util.js';
 import { mat4 } from 'gl-matrix';
@@ -30,6 +31,7 @@ class PaperMario64Renderer implements Viewer.SceneGfx {
 
     public renderHelper: GfxRenderHelper;
     private renderInstListMain = new GfxRenderInstList();
+    private cameraCollision: StaticCameraCollision | null = null;
 
     constructor(device: GfxDevice, public name: string) {
         this.renderHelper = new GfxRenderHelper(device);
@@ -38,6 +40,15 @@ class PaperMario64Renderer implements Viewer.SceneGfx {
 
     public adjustCameraController(c: CameraController) {
         c.setSceneMoveSpeedMult(8/60);
+    }
+
+    public getCameraCollision(): CameraCollision {
+        if (this.cameraCollision === null) {
+            this.cameraCollision = new StaticCameraCollision();
+            for (let i = 0; i < this.modelTreeRenderers.length; i++)
+                this.modelTreeRenderers[i].addToCameraCollision(this.cameraCollision);
+        }
+        return this.cameraCollision;
     }
 
     public prepareToRender(device: GfxDevice, viewerInput: Viewer.ViewerRenderInput): void {
